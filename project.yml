@@ -1,0 +1,64 @@
+name: InkDesk
+options:
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  CMark:
+    url: https://github.com/swiftlang/swift-cmark.git
+    exactVersion: 0.9.0
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+targets:
+  InkDesk:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: CMark
+        product: cmark-gfm
+      - package: CMark
+        product: cmark-gfm-extensions
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: App-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: 墨笺
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  InkDeskTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies:
+      - target: InkDesk
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.tests
+        GENERATE_INFOPLIST_FILE: YES
+  InkDeskUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UITests
+        excludes: [Fixtures]
+    dependencies:
+      - target: InkDesk
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: InkDesk
+schemes:
+  InkDesk:
+    build:
+      targets:
+        InkDesk: all
+        InkDeskTests: [test]
+        InkDeskUITests: [test]
+    test:
+      targets: [InkDeskTests, InkDeskUITests]

@@ -1,0 +1,7 @@
+#!/bin/sh
+prompt=$(cat)
+case "$prompt" in
+  *PRIVATE_MARKER*) exit 43 ;;
+  *SELECTED_MARKER*) printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"UI_AGENT_REPLY"}}' ;;
+  *) exit 44 ;;
+esac

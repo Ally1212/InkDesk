@@ -1,0 +1,183 @@
+import Foundation
+import XCTest
+@testable import InkDesk
+
+final class InkDeskTests: XCTestCase {
+    @MainActor
+    func testMarkdownFileRoundTripKeepsOriginalSource() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-markdown-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("旅行.MD")
+        let original = Data([0xef, 0xbb, 0xbf]) + Data("---\r\ntitle: 日记\r\n---\r\n# 今天 🗓️\r\n- [x] 出门\r\n".utf8)
+        try original.write(to: source)
+        let imported = try MarkdownFile.read(from: source)
+        let location = folder.appendingPathComponent("Library.json")
+        let library = Library(location: location)
+        let group = try XCTUnwrap(library.data.groups.first?.id)
+        let id = try XCTUnwrap(library.importMarkdown(imported, title: "旅行", group: group))
+        let note = try XCTUnwrap(Library(location: location).notes(in: group).first { $0.id == id })
+        XCTAssertEqual(note.title, "旅行")
+        XCTAssertEqual(MarkdownFile(text: note.body).data, original)
+        XCTAssertEqual(MarkdownFile.exportName(from: "Chapter/1.MD"), "Chapter／1")
+        XCTAssertThrowsError(try MarkdownFile(data: Data([0xff, 0xfe, 0xff])))
+        XCTAssertThrowsError(try MarkdownFile.read(from: folder.appendingPathComponent("旅行.txt")))
+    }
+
+    func testMarkdownPreviewRendersCommonMarkAndGFM() {
+        let markup = """
+        # 今天
+
+        > 引用 **加粗**
+
+        - [x] 已完成
+        - [ ] 待办
+
+        | 地点 | 天气 |
+        | --- | --- |
+        | 杭州 | 晴 |
+
+        ```swift
+        print("你好")
+        ```
+
+        ~~删除~~
+
+        [危险链接](javascript:alert(1))
+
+        <script>alert(1)</script>
+        """
+        let html = MarkdownHTML.render(markup)
+        XCTAssertTrue(html.contains("<h1>今天</h1>"))
+        XCTAssertTrue(html.contains("<blockquote>"))
+        XCTAssertTrue(html.contains("<strong>加粗</strong>"))
+        XCTAssertTrue(html.contains("type=\"checkbox\""))
+        XCTAssertTrue(html.contains("<table>"))
+        XCTAssertTrue(html.contains("<code class=\"language-swift\">"))
+        XCTAssertTrue(html.contains("<del>删除</del>"))
+        XCTAssertFalse(html.contains("<script>"))
+        XCTAssertFalse(html.contains("href=\"javascript:"))
+        XCTAssertTrue(MarkdownHTML.page(markup).contains("default-src 'none'"))
+    }
+
+    @MainActor
+    func testGroupsTemplatesAndDocumentsRoundTrip() throws {
+        let location = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkdesk-library-\(UUID().uuidString)/Library.json")
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let templateID = try XCTUnwrap(library.saveTemplate(id: nil, name: "工作记录", title: "{{date}} 记录", body: "## 待办"))
+        let groupID = try XCTUnwrap(library.saveGroup(name: "  工作  ", templateID: templateID))
+        XCTAssertNil(library.saveGroup(name: "  ", templateID: templateID))
+        let template = library.template(for: groupID)
+        let noteID = try XCTUnwrap(library.createNote(group: groupID, template: template))
+        library.updateNote(noteID) { $0.body += "\n核对账单" }
+        let reloaded = Library(location: location)
+        XCTAssertEqual(reloaded.data.groups.first { $0.id == groupID }?.name, "工作")
+        XCTAssertEqual(reloaded.template(for: groupID).id, templateID)
+        XCTAssertEqual(reloaded.notes(in: groupID, matching: "账单").map(\.id), [noteID])
+        XCTAssertTrue(reloaded.notes(in: groupID).first?.title.hasSuffix(" 记录") == true)
+        XCTAssertEqual(reloaded.saveGroup(id: groupID, name: "归档", templateID: templateID), groupID)
+        XCTAssertEqual(reloaded.data.groups.first { $0.id == groupID }?.name, "归档")
+        XCTAssertEqual(reloaded.saveTemplate(id: templateID, name: "归档模板", title: "新标题", body: ""), templateID)
+        XCTAssertEqual(reloaded.template(for: groupID).title, "新标题")
+        reloaded.updateNote(noteID) { $0.groupID = nil }
+        XCTAssertTrue(reloaded.notes(in: groupID).isEmpty)
+        XCTAssertEqual(Library(location: location).notes(in: nil, matching: "账单").first?.id, noteID)
+        XCTAssertNil(reloaded.storageError)
+    }
+
+    @MainActor
+    func testDiaryReusesSameDayAfterReopening() throws {
+        let location = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkdesk-diary-\(UUID().uuidString)/Library.json")
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = try XCTUnwrap(library.openDiary(date: day))
+        XCTAssertEqual(library.createNote(group: library.diaryGroupID, template: .diary, date: day), first)
+        let reloaded = Library(location: location)
+        XCTAssertEqual(reloaded.openDiary(date: day), first)
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: day))
+        XCTAssertNotEqual(reloaded.openDiary(date: tomorrow), first)
+        let note = try XCTUnwrap(reloaded.data.notes.first { $0.id == first })
+        XCTAssertEqual(note.groupID, reloaded.diaryGroupID)
+        XCTAssertTrue(note.body.contains("明日计划"))
+    }
+
+    @MainActor
+    func testUnreadableLibraryPreservesExistingData() throws {
+        let location = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkdesk-corrupt-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: location) }
+        let bytes = Data("Incomplete data".utf8)
+        try bytes.write(to: location)
+        let library = Library(location: location)
+        XCTAssertTrue(library.isReadOnly)
+        XCTAssertNotNil(library.storageError)
+        XCTAssertNil(library.createNote(group: nil, template: .blank))
+        XCTAssertEqual(try Data(contentsOf: location), bytes)
+    }
+
+    func testScopesLimitExactlyWhatReachesThePrompt() throws {
+        let group = NoteGroup(name: "甲", templateID: NoteTemplate.blank.id)
+        let note = Note(groupID: group.id, title: "私有标题", body: "可分享 🗓️ 私有正文")
+        let outside = Note(title: "其他范围", body: "无关正文")
+        let selection = try XCTUnwrap(ChatContext.make(
+            scope: .selection, note: note, selection: "可分享 🗓️", group: group, notes: [note, outside]
+        ))
+        let prompt = try selection.prompt(question: "改写", history: [])
+        XCTAssertTrue(prompt.contains("可分享 🗓️"))
+        XCTAssertFalse(prompt.contains(note.title))
+        XCTAssertFalse(prompt.contains("私有正文"))
+        XCTAssertFalse(prompt.contains(outside.body))
+        XCTAssertNil(ChatContext.make(scope: .selection, note: note, selection: " \n", group: group, notes: []))
+        XCTAssertNil(ChatContext.make(scope: .group, note: note, selection: "", group: group, notes: [outside]))
+
+        let whole = try XCTUnwrap(ChatContext.make(scope: .document, note: note, selection: "", group: group, notes: [outside]))
+        XCTAssertEqual(whole.content, "# \(note.title)\n\n\(note.body)")
+        let scopedGroup = try XCTUnwrap(ChatContext.make(scope: .group, note: note, selection: "", group: group, notes: [note, outside]))
+        XCTAssertEqual(scopedGroup.content, whole.content)
+    }
+
+    func testDiscoversAndExecutesCLIAdapters() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-cli-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fixtures = [
+            AgentKind.codex: #"{"type":"item.completed","item":{"type":"agent_message","text":"codex-ok"}}"#,
+            AgentKind.claude: #"{"result":"claude-ok","is_error":false}"#,
+            AgentKind.hermes: #"{"type":"result","exit_code":0,"text":"hermes-ok"}"#,
+            AgentKind.kimi: "kimi-ok"
+        ]
+        for (kind, result) in fixtures {
+            let url = directory.appendingPathComponent(kind.rawValue)
+            let script = "#!/bin/sh\nIFS= read -r prompt\n[ \"$prompt\" = 'fixture prompt' ] || exit 42\nprintf '%s\\n' '\(result)'\n"
+            try Data(script.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        let agents = InstalledAgent.discover(home: directory, environment: ["PATH": directory.path])
+        XCTAssertEqual(agents.map(\.kind), AgentKind.allCases)
+        for agent in agents {
+            XCTAssertEqual(agent.executable.deletingLastPathComponent().path, directory.path)
+            let answer = try await agent.ask("fixture prompt\n")
+            XCTAssertEqual(answer, "\(agent.kind.rawValue)-ok")
+        }
+    }
+
+    func testAgentsReturnErrorsAndTimeout() async throws {
+        let executable = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-slow-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: executable) }
+        try Data("#!/bin/sh\nexec /bin/sleep 30\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let agent = InstalledAgent(kind: .codex, executable: executable)
+        do {
+            _ = try await agent.ask("不要发送真实数据", timeout: .milliseconds(200))
+            XCTFail("预期超时")
+        } catch AgentError.timeout {}
+        XCTAssertThrowsError(try AgentKind.codex.reply(from: Data("{}".utf8)))
+        XCTAssertThrowsError(try AgentKind.claude.reply(from: Data(#"{"result":"Login required","is_error":true}"#.utf8)))
+        XCTAssertThrowsError(try AgentKind.hermes.reply(from: Data(#"{"type":"result","exit_code":0,"text":"⚠️ No reply: provider failed"}"#.utf8)))
+        XCTAssertThrowsError(try AgentKind.kimi.reply(from: Data("Error code: 401".utf8)))
+    }
+}
