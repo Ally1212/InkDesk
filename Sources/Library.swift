@@ -39,6 +39,10 @@ struct Note: Codable, Identifiable {
 }
 
 struct LibrarySnapshot: Codable {
+    static let starterTitle = "开始写作"
+    static let originalStarterTitle = "欢迎使用墨笺"
+    static let originalStarterBody = "在这里写下想保留的内容。\n\n## 开始写作\n\n在左栏创建分组，按 ⌘N 新建文档。你可以用 Markdown 写作，随时切换预览。\n\n## 和笔记对话\n\n打开右侧的 AI 面板，选择这台 Mac 上的 Agent。你可以发送整篇文档，也可以在编辑器里选中文字，只围绕这段内容提问。"
+
     var groups: [NoteGroup]
     var notes: [Note]
     var templates: [NoteTemplate]
@@ -50,8 +54,8 @@ struct LibrarySnapshot: Codable {
             groups: [writing, journal],
             notes: [Note(
                 groupID: writing.id,
-                title: "欢迎使用墨笺",
-                body: "在这里写下想保留的内容。\n\n## 开始写作\n\n在左栏创建分组，按 ⌘N 新建文档。你可以用 Markdown 写作，随时切换预览。\n\n## 和笔记对话\n\n打开右侧的 AI 面板，选择这台 Mac 上的 Agent。你可以发送整篇文档，也可以在编辑器里选中文字，只围绕这段内容提问。"
+                title: starterTitle,
+                body: "在这里写下想保留的内容。\n\n## 新建和编辑\n\n按 ⌘N 新建文档。点击「编辑」可以修改 Markdown 源码，点击「预览」可以查看排版。\n\n## 和笔记对话\n\n打开右侧的「笔记对话」，可以发送整篇文档、选中文字或当前分组。"
             )],
             templates: []
         )
@@ -64,22 +68,67 @@ final class Library {
     private(set) var storageError: String?
     private(set) var isReadOnly = false
     let location: URL
+    private var dirtyBodies: Set<UUID> = []
+    private var savedBodies: [UUID: String] = [:]
+    private var savedIndex: Data?
+    private let requireExistingFolder: Bool
 
-    init(location: URL) {
+    init(location: URL, migrating legacyLocation: URL? = nil, openExisting: Bool = false,
+         requireExistingFolder: Bool = false) {
         self.location = location
+        self.requireExistingFolder = requireExistingFolder
+        data = LibrarySnapshot(groups: [], notes: [], templates: [])
         do {
-            let stored = try Data(contentsOf: location)
-            data = try JSONDecoder().decode(LibrarySnapshot.self, from: stored)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            data = .initial()
-            persist()
+            var needsSave = false
+            if let stored = try Self.readIfPresent(location) {
+                let decoder = JSONDecoder()
+                savedIndex = stored
+                if let index = try? decoder.decode(MarkdownLibraryIndex.self, from: stored) {
+                    data = try index.load(nextTo: location)
+                    savedBodies = Dictionary(uniqueKeysWithValues: data.notes.map { ($0.id, $0.body) })
+                } else {
+                    guard location.lastPathComponent != MarkdownLibraryIndex.fileName else {
+                        throw MarkdownLibraryError.invalidIndex
+                    }
+                    data = try decoder.decode(LibrarySnapshot.self, from: stored)
+                    needsSave = true
+                }
+            } else if !openExisting {
+                if let legacyLocation, let stored = try Self.readIfPresent(legacyLocation) {
+                    data = try JSONDecoder().decode(LibrarySnapshot.self, from: stored)
+                } else {
+                    data = .initial()
+                }
+                needsSave = true
+            } else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            if let index = data.notes.firstIndex(where: {
+                $0.title == LibrarySnapshot.originalStarterTitle && $0.body == LibrarySnapshot.originalStarterBody
+            }) {
+                data.notes[index].title = LibrarySnapshot.starterTitle
+                needsSave = true
+            }
+            if savedBodies.isEmpty { dirtyBodies = Set(data.notes.map(\.id)) }
+            if needsSave { persist() }
         } catch {
-            data = LibrarySnapshot(groups: [], notes: [], templates: [])
-            storageError = "无法打开笔记库。请检查 \(location.path) 后重启应用。"
+            storageError = "无法打开笔记库。\(error.localizedDescription)"
             isReadOnly = true
         }
     }
 
+    private static func readIfPresent(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    var documentsFolder: URL {
+        location.deletingLastPathComponent().appendingPathComponent(MarkdownLibraryIndex.documentsDirectory,
+                                                                    isDirectory: true)
+    }
     var templates: [NoteTemplate] { NoteTemplate.builtIns + data.templates }
     var diaryGroupID: UUID? { data.groups.first { $0.templateID == NoteTemplate.diary.id }?.id }
 
@@ -153,6 +202,7 @@ final class Library {
 
     private func insert(_ note: Note) -> UUID {
         data.notes.append(note)
+        dirtyBodies.insert(note.id)
         persist()
         return note.id
     }
@@ -174,7 +224,9 @@ final class Library {
 
     func updateNote(_ id: UUID, change: (inout Note) -> Void) {
         guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }) else { return }
+        let oldBody = data.notes[index].body
         change(&data.notes[index])
+        if !data.notes[index].body.utf8.elementsEqual(oldBody.utf8) { dirtyBodies.insert(id) }
         data.notes[index].modified = .now
         persist()
     }
@@ -182,10 +234,35 @@ final class Library {
     func persist() {
         guard !isReadOnly else { return }
         do {
-            try FileManager.default.createDirectory(at: location.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(data).write(to: location, options: .atomic)
+            let folder = location.deletingLastPathComponent()
+            if !requireExistingFolder {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            guard try Self.readIfPresent(location) == savedIndex else { throw MarkdownLibraryError.indexChanged }
+            let documents = documentsFolder
+            if !FileManager.default.fileExists(atPath: documents.path) {
+                try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            if try documents.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+                throw MarkdownLibraryError.symbolicLink
+            }
+            for note in data.notes where dirtyBodies.contains(note.id) {
+                let file = MarkdownLibraryIndex.file(for: note.id, nextTo: location)
+                let bytes = MarkdownFile(text: note.body).data
+                let stored = try Self.readIfPresent(file)
+                if stored != bytes {
+                    let expected = savedBodies[note.id].map { Data($0.utf8) }
+                    guard stored == expected else { throw MarkdownLibraryError.changedOutsideApp(note.displayTitle) }
+                    try bytes.write(to: file, options: .atomic)
+                }
+                savedBodies[note.id] = note.body
+                dirtyBodies.remove(note.id)
+            }
+            let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(data))
+            try encoded.write(to: location, options: .atomic)
+            savedIndex = encoded
             storageError = nil
         } catch {
             storageError = "保存失败。\(error.localizedDescription)"

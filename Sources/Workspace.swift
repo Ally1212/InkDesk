@@ -1,12 +1,14 @@
+import AppKit
 import SwiftUI
 
 struct Workspace: View {
     let library: Library
+    @Binding var incomingFiles: [URL]
     @State private var chat = ChatSession()
     @State private var groupID: UUID?
     @State private var noteID: UUID?
     @State private var search = ""
-    @State private var preview = false
+    @State private var preview = true
     @State private var showChat = false
     @State private var selection = ""
     @State private var scope = NoteScope.document
@@ -55,7 +57,6 @@ struct Workspace: View {
             }
         }
         .tint(.inkAccent)
-        .navigationTitle("墨笺")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { create(library.template(for: groupID)) } label: {
@@ -75,10 +76,14 @@ struct Workspace: View {
             }
         }
         .onAppear {
-            if noteID == nil { noteID = visibleNotes.first?.id }
+            if noteID == nil { showNote(visibleNotes.first?.id) }
             chat.refresh()
         }
-        .onOpenURL { importMarkdown(from: $0) }
+        .onChange(of: incomingFiles, initial: true) { _, files in
+            guard !files.isEmpty else { return }
+            incomingFiles = []
+            files.forEach { importMarkdown(from: $0) }
+        }
         .fileImporter(isPresented: $importingMarkdown, allowedContentTypes: [MarkdownFile.contentType]) { result in
             do {
                 importMarkdown(from: try result.get())
@@ -127,12 +132,6 @@ struct Workspace: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("墨笺", systemImage: "book.closed.fill")
-                .font(.system(size: 25, weight: .semibold, design: .serif))
-                .foregroundStyle(Color.inkAccent)
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-                .accessibilityAddTraits(.isHeader)
             VStack(spacing: 4) {
                 sidebarButton("全部文档", icon: "tray", selected: groupID == nil) { selectGroup(nil) }
                 sidebarButton("今日日记", icon: "calendar") { openDiary() }
@@ -173,6 +172,8 @@ struct Workspace: View {
                 .disabled(library.isReadOnly)
             sidebarButton("管理模板", icon: "doc.on.doc") { activeSheet = .templates }
                 .disabled(library.isReadOnly)
+            sidebarButton("打开笔记文件夹", icon: "folder") { NSWorkspace.shared.open(library.documentsFolder) }
+                .help(library.documentsFolder.path)
         }
         .padding(12)
         .background(Color.inkSidebar)
@@ -250,7 +251,9 @@ struct Workspace: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(visibleNotes) { item in
-                        Button { noteID = item.id } label: {
+                        Button {
+                            if noteID != item.id { showNote(item.id) }
+                        } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(item.displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                                 Text(snippet(item.body))
@@ -273,7 +276,7 @@ struct Workspace: View {
         }
         .background(Color.inkSidebar.opacity(0.4))
         .onChange(of: search) {
-            if !visibleNotes.contains(where: { $0.id == noteID }) { noteID = visibleNotes.first?.id }
+            if !visibleNotes.contains(where: { $0.id == noteID }) { showNote(visibleNotes.first?.id) }
         }
     }
 
@@ -379,14 +382,19 @@ struct Workspace: View {
     private func selectGroup(_ id: UUID?) {
         groupID = id
         search = ""
-        noteID = library.notes(in: id).first?.id
+        showNote(library.notes(in: id).first?.id)
+    }
+
+    private func showNote(_ id: UUID?, editing: Bool = false) {
+        noteID = id
+        let hasBody = library.data.notes.first { $0.id == id }?.body.isEmpty == false
+        preview = hasBody && !editing
     }
 
     private func create(_ template: NoteTemplate) {
         guard let id = library.createNote(group: groupID, template: template) else { return }
         search = ""
-        noteID = id
-        preview = false
+        showNote(id, editing: true)
     }
 
     private func importMarkdown(from url: URL) {
@@ -396,8 +404,7 @@ struct Workspace: View {
             let title = url.deletingPathExtension().lastPathComponent
             guard let id = library.importMarkdown(file, title: title, group: groupID) else { return }
             search = ""
-            noteID = id
-            preview = false
+            showNote(id)
         } catch {
             fileError = error.localizedDescription
         }
@@ -407,8 +414,7 @@ struct Workspace: View {
         guard let id = library.openDiary(), let diary = library.data.notes.first(where: { $0.id == id }) else { return }
         groupID = diary.groupID
         search = ""
-        noteID = id
-        preview = false
+        showNote(id, editing: true)
     }
 
     private func move(_ id: UUID, to destination: UUID?) {

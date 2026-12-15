@@ -12,7 +12,7 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
 targets:
-  InkDesk:
+  文页:
     type: application
     platform: macOS
     sources: [Sources]
@@ -23,10 +23,11 @@ targets:
         product: cmark-gfm-extensions
     settings:
       base:
+        PRODUCT_MODULE_NAME: InkDesk
         PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.app
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: App-Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: 墨笺
+        INFOPLIST_KEY_CFBundleDisplayName: 文页
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -35,7 +36,7 @@ targets:
     platform: macOS
     sources: [Tests]
     dependencies:
-      - target: InkDesk
+      - target: 文页
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.tests
@@ -47,17 +48,17 @@ targets:
       - path: UITests
         excludes: [Fixtures]
     dependencies:
-      - target: InkDesk
+      - target: 文页
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.inkdesk.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: InkDesk
+        TEST_TARGET_NAME: 文页
 schemes:
   InkDesk:
     build:
       targets:
-        InkDesk: all
+        文页: all
         InkDeskTests: [test]
         InkDeskUITests: [test]
     test:

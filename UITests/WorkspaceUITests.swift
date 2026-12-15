@@ -2,6 +2,16 @@ import Foundation
 import XCTest
 
 final class WorkspaceUITests: XCTestCase {
+    func testFirstLaunchRequiresSelectingALibraryFolder() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-libraryFolder", ""]
+        app.launch()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.buttons["choose-library-folder"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["new-note"].exists)
+    }
+
     func testCustomTemplateBecomesGroupDefault() throws {
         continueAfterFailure = false
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-template-ui-\(UUID())")
@@ -11,6 +21,7 @@ final class WorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["新建和编辑"].waitForExistence(timeout: 5))
 
         app.buttons["管理模板"].click()
         let newTemplate = app.buttons["新建模板"]
@@ -115,6 +126,8 @@ final class WorkspaceUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textFields["note-title"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["note-title"].value as? String, "PRIVATE_MARKER")
+        XCTAssertTrue(app.staticTexts["UI_AGENT_REPLY"].waitForExistence(timeout: 5))
+        app.radioButtons["编辑"].click()
         XCTAssertTrue((app.textViews["note-body"].value as? String)?.contains("UI_AGENT_REPLY") == true)
 
         app.buttons["今日日记"].click()

@@ -1,26 +1,85 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct InkDeskApp: App {
-    @State private var library: Library
-
-    init() {
-        let environment = ProcessInfo.processInfo.environment
-        let appSupport = URL.applicationSupportDirectory.appendingPathComponent("InkDesk", isDirectory: true)
-        let libraryFolder = environment["XCTestConfigurationFilePath"] == nil
-            ? appSupport : URL.temporaryDirectory.appendingPathComponent("InkDeskTests-\(UUID())")
-        let location = environment["INKDESK_LIBRARY_PATH"].map { URL(fileURLWithPath: $0) }
-            ?? libraryFolder.appendingPathComponent("Library.json")
-        _library = State(initialValue: Library(location: location))
-    }
-
     var body: some Scene {
-        Window("墨笺", id: "library") {
-            Workspace(library: library)
+        Window("文档", id: "library") {
+            LibraryWindow()
                 .frame(minWidth: 1000, minHeight: 620)
         }
         .defaultSize(width: 1240, height: 770)
         .windowToolbarStyle(.unified)
+    }
+}
+
+private struct LibraryWindow: View {
+    @AppStorage("libraryFolder") private var libraryFolder = ""
+    @State private var library: Library?
+    @State private var incomingFiles: [URL] = []
+    @State private var choosingFolder = false
+    @State private var setupError: String?
+
+    var body: some View {
+        Group {
+            if let library {
+                Workspace(library: library, incomingFiles: $incomingFiles)
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 36))
+                        .foregroundStyle(Color.inkAccent)
+                    Text("选择笔记库文件夹").font(.title2.weight(.semibold))
+                    Text("每篇笔记会作为 Markdown 文件保存在所选文件夹内。")
+                        .foregroundStyle(.secondary)
+                    if let setupError {
+                        Text(setupError).foregroundStyle(.red).multilineTextAlignment(.center)
+                    }
+                    Button("选择文件夹…") { choosingFolder = true }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("choose-library-folder")
+                }
+                .padding(32)
+            }
+        }
+        .onAppear(perform: openSavedLibrary)
+        .onOpenURL { incomingFiles.append($0) }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            do {
+                let folder = try result.get()
+                let access = folder.startAccessingSecurityScopedResource()
+                defer { if access { folder.stopAccessingSecurityScopedResource() } }
+                open(folder, existing: false)
+            } catch {
+                setupError = error.localizedDescription
+            }
+        }
+    }
+
+    private func openSavedLibrary() {
+        guard library == nil else { return }
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["INKDESK_LIBRARY_PATH"] {
+            library = Library(location: URL(fileURLWithPath: override))
+        } else if !libraryFolder.isEmpty {
+            open(URL(fileURLWithPath: libraryFolder, isDirectory: true), existing: true)
+        }
+    }
+
+    private func open(_ folder: URL, existing: Bool) {
+        let location = folder.appendingPathComponent(MarkdownLibraryIndex.fileName)
+        let legacy = URL.applicationSupportDirectory
+            .appendingPathComponent("InkDesk", isDirectory: true)
+            .appendingPathComponent("Library.json")
+        let candidate = Library(location: location, migrating: libraryFolder.isEmpty ? legacy : nil, openExisting: existing,
+                                requireExistingFolder: true)
+        if let error = candidate.storageError {
+            setupError = error
+            return
+        }
+        libraryFolder = folder.path
+        setupError = nil
+        library = candidate
     }
 }
 

@@ -19,6 +19,7 @@ final class InkDeskTests: XCTestCase {
         let note = try XCTUnwrap(Library(location: location).notes(in: group).first { $0.id == id })
         XCTAssertEqual(note.title, "旅行")
         XCTAssertEqual(MarkdownFile(text: note.body).data, original)
+        XCTAssertEqual(try Data(contentsOf: MarkdownLibraryIndex.file(for: id, nextTo: location)), original)
         XCTAssertEqual(MarkdownFile.exportName(from: "Chapter/1.MD"), "Chapter／1")
         XCTAssertThrowsError(try MarkdownFile(data: Data([0xff, 0xfe, 0xff])))
         XCTAssertThrowsError(try MarkdownFile.read(from: folder.appendingPathComponent("旅行.txt")))
@@ -58,6 +59,78 @@ final class InkDeskTests: XCTestCase {
         XCTAssertFalse(html.contains("<script>"))
         XCTAssertFalse(html.contains("href=\"javascript:"))
         XCTAssertTrue(MarkdownHTML.page(markup).contains("default-src 'none'"))
+    }
+
+    @MainActor
+    func testRenamesOnlyTheUneditedWelcomeNote() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-starter-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let location = folder.appendingPathComponent("Library.json")
+        let original = Note(title: LibrarySnapshot.originalStarterTitle, body: LibrarySnapshot.originalStarterBody)
+        let edited = Note(title: original.title, body: original.body + "\n我的笔记")
+        let snapshot = LibrarySnapshot(groups: [], notes: [original, edited], templates: [])
+        try JSONEncoder().encode(snapshot).write(to: location)
+
+        let library = Library(location: location)
+        XCTAssertEqual(library.data.notes.map(\.title), [LibrarySnapshot.starterTitle, edited.title])
+        XCTAssertEqual(library.data.notes.map(\.id), [original.id, edited.id])
+        XCTAssertEqual(library.data.notes.map(\.body), [original.body, edited.body])
+        let saved = try JSONDecoder().decode(MarkdownLibraryIndex.self, from: Data(contentsOf: location))
+        XCTAssertEqual(saved.notes.first?.title, LibrarySnapshot.starterTitle)
+    }
+
+    @MainActor
+    func testMigratesLegacyNotesIntoTheChosenFolder() throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-migrate-\(UUID())")
+        let chosen = workspace.appendingPathComponent("chosen")
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let legacy = workspace.appendingPathComponent("Library.json")
+        let location = chosen.appendingPathComponent(MarkdownLibraryIndex.fileName)
+        let group = NoteGroup(name: "迁移", templateID: "custom")
+        let template = NoteTemplate(id: "custom", name: "计划", title: "计划", body: "# 模板")
+        let note = Note(groupID: group.id, title: "旅行", body: "# 旅行\r\n\r\n- [x] 买票\r\n")
+        let original = try JSONEncoder().encode(LibrarySnapshot(groups: [group], notes: [note], templates: [template]))
+        try original.write(to: legacy)
+        try Data("用户已有的文件".utf8).write(to: chosen.appendingPathComponent("已有.md"))
+
+        let library = Library(location: location, migrating: legacy, requireExistingFolder: true)
+        let document = MarkdownLibraryIndex.file(for: note.id, nextTo: location)
+        XCTAssertNil(library.storageError)
+        XCTAssertEqual(library.template(for: group.id).id, template.id)
+        XCTAssertEqual(try Data(contentsOf: document), Data(note.body.utf8))
+        XCTAssertEqual(try Data(contentsOf: legacy), original)
+        XCTAssertEqual(try String(contentsOf: chosen.appendingPathComponent("已有.md"), encoding: .utf8), "用户已有的文件")
+
+        let data = try Data(contentsOf: location)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("买票"))
+        library.updateNote(note.id) { $0.body += "新行\n" }
+        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), note.body + "新行\n")
+        let reopened = Library(location: location, migrating: legacy, openExisting: true, requireExistingFolder: true)
+        XCTAssertEqual(reopened.data.notes.map(\.body), [note.body + "新行\n"])
+        XCTAssertEqual(reopened.data.notes.map(\.groupID), [group.id])
+        XCTAssertEqual(try Data(contentsOf: legacy), original)
+    }
+
+    @MainActor
+    func testPreservesExternallyChangedMarkdownAndUnavailableLibraries() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-external-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let location = folder.appendingPathComponent(MarkdownLibraryIndex.fileName)
+        let unavailable = Library(location: location, openExisting: true, requireExistingFolder: true)
+        XCTAssertTrue(unavailable.isReadOnly)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+
+        let library = Library(location: location)
+        let note = try XCTUnwrap(library.data.notes.first)
+        let document = MarkdownLibraryIndex.file(for: note.id, nextTo: location)
+        try Data("外部更改".utf8).write(to: document)
+        library.updateNote(note.id) { $0.body = "应用内更改" }
+        XCTAssertNotNil(library.storageError)
+        XCTAssertEqual(library.data.notes.first?.body, "应用内更改")
+        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), "外部更改")
+        XCTAssertEqual(Library(location: location, openExisting: true).data.notes.first?.body, "外部更改")
     }
 
     @MainActor
