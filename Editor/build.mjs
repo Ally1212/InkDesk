@@ -1,0 +1,48 @@
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+
+const editorRoot = dirname(fileURLToPath(import.meta.url))
+const outputDirectory = resolve(editorRoot, '../Sources/EditorAssets')
+
+rmSync(outputDirectory, { recursive: true, force: true })
+mkdirSync(outputDirectory, { recursive: true })
+
+const { metafile } = await build({
+  absWorkingDir: editorRoot,
+  entryPoints: [resolve(editorRoot, 'src/main.js')],
+  outdir: outputDirectory,
+  entryNames: 'editor',
+  assetNames: 'assets/[name]-[hash]',
+  bundle: true,
+  format: 'iife',
+  target: ['safari16'],
+  minify: true,
+  legalComments: 'inline',
+  metafile: true,
+  loader: {
+    '.woff2': 'file',
+    '.woff': 'file',
+    '.ttf': 'file',
+  },
+})
+
+copyFileSync(resolve(editorRoot, 'static/editor.html'), resolve(outputDirectory, 'editor.html'))
+
+const dependencies = new Set()
+for (const input of Object.keys(metafile.inputs)) {
+  const packagePath = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1]
+  if (packagePath) dependencies.add(packagePath)
+}
+const notices = [...dependencies].sort().map((packagePath) => {
+  const folder = resolve(editorRoot, packagePath)
+  const { name, version, license } = JSON.parse(readFileSync(resolve(folder, 'package.json'), 'utf8'))
+  const files = readdirSync(folder).filter((file) => /^(license|licence|copying|notice)([.-]|$)/i.test(file))
+  const paths = files.length > 0
+    ? files.sort().map((file) => resolve(folder, file))
+    : [resolve(editorRoot, 'licenses', `${name}-${version}.txt`)]
+  const contents = paths.map((path) => readFileSync(path, 'utf8').trim())
+  return [`${name}@${version} (${license})`, ...contents].join('\n\n')
+})
+writeFileSync(resolve(outputDirectory, 'THIRD_PARTY_NOTICES.txt'), `${notices.join('\n\n' + '-'.repeat(72) + '\n\n')}\n`)

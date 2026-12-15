@@ -1,0 +1,202 @@
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: Canvas;
+  color: CanvasText;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+#editor {
+  min-height: 100vh;
+}
+
+.milkdown {
+  --crepe-color-background: Canvas;
+  --crepe-color-on-background: CanvasText;
+  --crepe-color-surface: color-mix(in srgb, Canvas 95%, CanvasText 5%);
+  --crepe-color-surface-low: color-mix(in srgb, Canvas 91%, CanvasText 9%);
+  --crepe-color-on-surface: CanvasText;
+  --crepe-color-on-surface-variant: color-mix(in srgb, CanvasText 72%, Canvas 28%);
+  --crepe-color-outline: color-mix(in srgb, CanvasText 50%, Canvas 50%);
+  --crepe-color-primary: #3d7963;
+  --crepe-color-secondary: color-mix(in srgb, #3d7963 18%, Canvas);
+  --crepe-color-on-secondary: CanvasText;
+  --crepe-color-inverse: CanvasText;
+  --crepe-color-on-inverse: Canvas;
+  --crepe-color-inline-code: #b34b44;
+  --crepe-color-error: #b3261e;
+  --crepe-color-hover: color-mix(in srgb, CanvasText 7%, Canvas);
+  --crepe-color-selected: color-mix(in srgb, #3d7963 24%, Canvas);
+  --crepe-color-inline-area: color-mix(in srgb, CanvasText 9%, Canvas);
+  --crepe-base-font-size: 16px;
+  --crepe-font-title: ui-serif, "New York", "Songti SC", "STSong", Georgia, serif;
+  --crepe-font-default: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", sans-serif;
+  --crepe-font-code: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  --crepe-shadow-1: 0 6px 22px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.12);
+  --crepe-shadow-2: 0 10px 34px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.14);
+
+  min-height: 100vh;
+  background: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  .milkdown {
+    --crepe-color-primary: #80bda4;
+    --crepe-color-secondary: color-mix(in srgb, #80bda4 24%, Canvas);
+    --crepe-color-inline-code: #f0a6a0;
+    --crepe-color-error: #ff8a80;
+    --crepe-color-selected: color-mix(in srgb, #80bda4 30%, Canvas);
+    --crepe-shadow-1: 0 6px 22px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.36);
+    --crepe-shadow-2: 0 10px 34px rgba(0, 0, 0, 0.56), 0 2px 6px rgba(0, 0, 0, 0.4);
+  }
+}
+
+.milkdown .ProseMirror {
+  min-height: calc(100vh - 76px);
+  padding: 8px 26px 72px;
+  color: var(--crepe-color-on-background);
+  caret-color: var(--crepe-color-primary);
+  font-family: var(--crepe-font-default);
+  font-size: var(--crepe-base-font-size);
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+
+.milkdown .ProseMirror p {
+  padding: 3px 0;
+  line-height: 1.72;
+}
+
+.milkdown .ProseMirror h1,
+.milkdown .ProseMirror h2,
+.milkdown .ProseMirror h3,
+.milkdown .ProseMirror h4,
+.milkdown .ProseMirror h5,
+.milkdown .ProseMirror h6 {
+  color: var(--crepe-color-on-background);
+  font-family: var(--crepe-font-title);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.milkdown .ProseMirror h1 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 2rem;
+  line-height: 1.25;
+}
+
+.milkdown .ProseMirror h2 {
+  margin: 1.1rem 0 0.35rem;
+  font-size: 1.55rem;
+  line-height: 1.32;
+}
+
+.milkdown .ProseMirror h3 {
+  margin: 1rem 0 0.3rem;
+  font-size: 1.3rem;
+  line-height: 1.38;
+}
+
+.milkdown .ProseMirror h4 {
+  margin: 0.9rem 0 0.25rem;
+  font-size: 1.15rem;
+}
+
+.milkdown .ProseMirror h5 {
+  margin: 0.8rem 0 0.2rem;
+  font-size: 1.05rem;
+}
+
+.milkdown .ProseMirror h6 {
+  margin: 0.75rem 0 0.2rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.milkdown .ProseMirror a {
+  color: var(--crepe-color-primary);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.milkdown .ProseMirror blockquote {
+  margin: 0.65rem 0;
+  padding-left: 1.15rem;
+  color: var(--crepe-color-on-surface-variant);
+}
+
+.milkdown .ProseMirror blockquote::before {
+  background: var(--crepe-color-primary);
+  opacity: 0.55;
+}
+
+.milkdown .ProseMirror hr {
+  margin: 1.15rem 0;
+}
+
+.milkdown .ProseMirror .milkdown-code-block {
+  margin: 0.65rem 0;
+  border: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+  border-radius: 8px;
+  background: var(--crepe-color-surface-low);
+}
+
+.milkdown .ProseMirror .milkdown-table-block {
+  margin: 0.75rem 0;
+}
+
+.milkdown .ProseMirror .milkdown-table-block th {
+  background: color-mix(in srgb, CanvasText 5%, Canvas);
+  font-weight: 600;
+}
+
+.milkdown .ProseMirror .milkdown-table-block th,
+.milkdown .ProseMirror .milkdown-table-block td {
+  padding: 7px 12px;
+}
+
+.milkdown .ProseMirror img {
+  border-radius: 6px;
+}
+
+.milkdown .ProseMirror .milkdown-list-item-block li .label-wrapper {
+  height: 27px;
+}
+
+.milkdown .milkdown-block-handle {
+  display: none;
+}
+
+.milkdown .milkdown-toolbar,
+.milkdown .milkdown-slash-menu,
+.milkdown .milkdown-link-preview,
+.milkdown .milkdown-link-edit,
+.milkdown .cell-handle {
+  font-family: var(--crepe-font-default);
+}
+
+.milkdown .milkdown-toolbar {
+  border: 1px solid color-mix(in srgb, CanvasText 9%, transparent);
+}
+
+.milkdown .milkdown-slash-menu {
+  border: 1px solid color-mix(in srgb, CanvasText 9%, transparent);
+}
+
+.wenye-error {
+  padding: 48px 26px;
+  color: #b3261e;
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}

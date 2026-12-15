@@ -25,40 +25,38 @@ final class InkDeskTests: XCTestCase {
         XCTAssertThrowsError(try MarkdownFile.read(from: folder.appendingPathComponent("旅行.txt")))
     }
 
-    func testMarkdownPreviewRendersCommonMarkAndGFM() {
-        let markup = """
-        # 今天
+    func testWysiwygBootstrapEncodesMarkdownSafely() throws {
+        let markdown = "# 标题\n\n</script>\u{2028}\u{2029}\"\\\n"
+        let bootstrap = WysiwygEditor.Bootstrap(markdown: markdown, editable: false)
+        let prefix = "window.__WENYE_BOOTSTRAP__ = "
+        let script = bootstrap.script
+        XCTAssertTrue(script.hasPrefix(prefix))
+        XCTAssertTrue(script.hasSuffix(";"))
+        XCTAssertFalse(script.contains("\u{2028}"))
+        XCTAssertFalse(script.contains("\u{2029}"))
 
-        > 引用 **加粗**
+        let json = String(script.dropFirst(prefix.count).dropLast())
+        let decoded = try JSONDecoder().decode(WysiwygEditor.Bootstrap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.markdown, markdown)
+        XCTAssertFalse(decoded.editable)
+    }
 
-        - [x] 已完成
-        - [ ] 待办
+    func testWysiwygMessagesRejectUnknownPayloads() {
+        XCTAssertEqual(WysiwygMessage.parse(["type": "ready"]), .ready)
+        XCTAssertEqual(WysiwygMessage.parse(["type": "markdown", "markdown": "# 新正文"]), .markdown("# 新正文"))
+        XCTAssertEqual(WysiwygMessage.parse(["type": "selection", "text": "选中文字"]), .selection("选中文字"))
+        XCTAssertEqual(WysiwygMessage.parse(["type": "copy", "text": "https://example.com"]), .copy("https://example.com"))
+        XCTAssertEqual(WysiwygMessage.parse(["type": "error", "message": "加载失败"]), .error("加载失败"))
+        XCTAssertNil(WysiwygMessage.parse(["type": "markdown"]))
+        XCTAssertNil(WysiwygMessage.parse(["type": "unknown"]))
+        XCTAssertNil(WysiwygMessage.parse("not a dictionary"))
+    }
 
-        | 地点 | 天气 |
-        | --- | --- |
-        | 杭州 | 晴 |
-
-        ```swift
-        print("你好")
-        ```
-
-        ~~删除~~
-
-        [危险链接](javascript:alert(1))
-
-        <script>alert(1)</script>
-        """
-        let html = MarkdownHTML.render(markup)
-        XCTAssertTrue(html.contains("<h1>今天</h1>"))
-        XCTAssertTrue(html.contains("<blockquote>"))
-        XCTAssertTrue(html.contains("<strong>加粗</strong>"))
-        XCTAssertTrue(html.contains("type=\"checkbox\""))
-        XCTAssertTrue(html.contains("<table>"))
-        XCTAssertTrue(html.contains("<code class=\"language-swift\">"))
-        XCTAssertTrue(html.contains("<del>删除</del>"))
-        XCTAssertFalse(html.contains("<script>"))
-        XCTAssertFalse(html.contains("href=\"javascript:"))
-        XCTAssertTrue(MarkdownHTML.page(markup).contains("default-src 'none'"))
+    func testStarterNoteDescribesUnifiedEditor() {
+        let body = LibrarySnapshot.initial().notes[0].body
+        XCTAssertTrue(body.contains("排版后的文档"))
+        XCTAssertFalse(body.contains("点击「编辑」"))
+        XCTAssertFalse(body.contains("点击「预览」"))
     }
 
     @MainActor

@@ -52,9 +52,11 @@ final class WorkspaceUITests: XCTestCase {
 
         app.buttons["new-note"].click()
         XCTAssertEqual(app.textFields["note-title"].value as? String, "Project review")
-        XCTAssertEqual(app.textViews["note-body"].value as? String, "## Agenda")
-        app.radioButtons["预览"].click()
-        XCTAssertTrue(app.staticTexts["Agenda"].waitForExistence(timeout: 5))
+        let editor = app.webViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertTrue(editor.staticTexts["Agenda"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.radioButtons["预览"].exists)
+        XCTAssertFalse(app.radioButtons["编辑"].exists)
     }
 
     func testWritesNotesAndChatsWithSelectedText() throws {
@@ -87,8 +89,9 @@ final class WorkspaceUITests: XCTestCase {
         title.typeKey("a", modifierFlags: .command)
         title.typeText("PRIVATE_MARKER")
 
-        let body = app.textViews["note-body"]
-        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        let editor = app.webViews.firstMatch
+        let body = editor.textViews.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
         body.click()
         body.typeText("SELECTED_MARKER")
         app.buttons["toggle-chat"].click()
@@ -98,7 +101,7 @@ final class WorkspaceUITests: XCTestCase {
         scope.click()
         app.menuItems["选中文字"].click()
         body.click()
-        body.typeKey("a", modifierFlags: .command)
+        app.typeKey("a", modifierFlags: .command)
         let context = app.buttons["context-preview"]
         XCTAssertTrue(context.waitForExistence(timeout: 5))
         context.click()
@@ -120,18 +123,18 @@ final class WorkspaceUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         app.buttons["追加到文档"].click()
-        XCTAssertTrue((body.value as? String)?.contains("UI_AGENT_REPLY") == true)
+        XCTAssertTrue(editor.staticTexts["UI_AGENT_REPLY"].waitForExistence(timeout: 5))
 
         app.terminate()
         app.launch()
         XCTAssertTrue(app.textFields["note-title"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["note-title"].value as? String, "PRIVATE_MARKER")
-        XCTAssertTrue(app.staticTexts["UI_AGENT_REPLY"].waitForExistence(timeout: 5))
-        app.radioButtons["编辑"].click()
-        XCTAssertTrue((app.textViews["note-body"].value as? String)?.contains("UI_AGENT_REPLY") == true)
+        let relaunchedBody = app.webViews.firstMatch
+        XCTAssertTrue(relaunchedBody.waitForExistence(timeout: 10))
+        XCTAssertTrue(relaunchedBody.staticTexts["UI_AGENT_REPLY"].waitForExistence(timeout: 5))
 
         app.buttons["今日日记"].click()
-        XCTAssertTrue((app.textViews["note-body"].value as? String)?.contains("明日计划") == true)
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["明日计划"].waitForExistence(timeout: 10))
         let diaryTitle = app.textFields["note-title"].value as? String
         app.buttons["今日日记"].click()
         XCTAssertEqual(app.textFields["note-title"].value as? String, diaryTitle)

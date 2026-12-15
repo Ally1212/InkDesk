@@ -8,7 +8,6 @@ struct Workspace: View {
     @State private var groupID: UUID?
     @State private var noteID: UUID?
     @State private var search = ""
-    @State private var preview = true
     @State private var showChat = false
     @State private var selection = ""
     @State private var scope = NoteScope.document
@@ -109,12 +108,6 @@ struct Workspace: View {
         .onChange(of: noteID) {
             selection = ""
             if scope == .selection { scope = .document }
-        }
-        .onChange(of: preview) {
-            if preview {
-                selection = ""
-                if scope == .selection { scope = .document }
-            }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -297,13 +290,6 @@ struct Workspace: View {
                     .fixedSize()
                     .disabled(library.isReadOnly)
                     Spacer()
-                    Picker("文档显示", selection: $preview) {
-                        Text("编辑").tag(false)
-                        Text("预览").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 110)
                     Button {
                         markdownExport = MarkdownFile(text: note.body)
                         markdownExportName = MarkdownFile.exportName(from: note.displayTitle)
@@ -333,23 +319,19 @@ struct Workspace: View {
                 .padding(.horizontal, 26)
                 .padding(.top, 28)
                 .padding(.bottom, 7)
-                Group {
-                    if preview {
-                        MarkdownPreview(text: note.body)
-                            .id(note.id)
-                    } else {
-                        MarkdownEditor(text: Binding(
-                            get: { library.data.notes.first { $0.id == note.id }?.body ?? "" },
-                            set: { value in library.updateNote(note.id) { $0.body = value } }
-                        ), onSelection: { value in
-                            guard noteID == note.id, !preview else { return }
-                            selection = value
-                        }, editable: !library.isReadOnly)
-                        .accessibilityLabel("文档正文")
-                        .id(note.id)
+                WysiwygEditor(
+                    text: note.body,
+                    editable: !library.isReadOnly,
+                    onChange: { value in
+                        library.updateNote(note.id) { $0.body = value }
+                    },
+                    onSelection: { value in
+                        guard noteID == note.id else { return }
+                        selection = value
                     }
-                }
-                .padding(.horizontal, 26)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(note.id)
                 Divider()
                 HStack {
                     Text("Markdown")
@@ -385,16 +367,14 @@ struct Workspace: View {
         showNote(library.notes(in: id).first?.id)
     }
 
-    private func showNote(_ id: UUID?, editing: Bool = false) {
+    private func showNote(_ id: UUID?) {
         noteID = id
-        let hasBody = library.data.notes.first { $0.id == id }?.body.isEmpty == false
-        preview = hasBody && !editing
     }
 
     private func create(_ template: NoteTemplate) {
         guard let id = library.createNote(group: groupID, template: template) else { return }
         search = ""
-        showNote(id, editing: true)
+        showNote(id)
     }
 
     private func importMarkdown(from url: URL) {
@@ -414,7 +394,7 @@ struct Workspace: View {
         guard let id = library.openDiary(), let diary = library.data.notes.first(where: { $0.id == id }) else { return }
         groupID = diary.groupID
         search = ""
-        showNote(id, editing: true)
+        showNote(id)
     }
 
     private func move(_ id: UUID, to destination: UUID?) {

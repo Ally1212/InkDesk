@@ -55,7 +55,7 @@ struct LibrarySnapshot: Codable {
             notes: [Note(
                 groupID: writing.id,
                 title: starterTitle,
-                body: "在这里写下想保留的内容。\n\n## 新建和编辑\n\n按 ⌘N 新建文档。点击「编辑」可以修改 Markdown 源码，点击「预览」可以查看排版。\n\n## 和笔记对话\n\n打开右侧的「笔记对话」，可以发送整篇文档、选中文字或当前分组。"
+                body: "在这里写下想保留的内容。\n\n## 新建和编辑\n\n按 ⌘N 新建文档。直接在排版后的文档里书写，Markdown 标题、列表、引用、表格和代码块会即时呈现。\n\n## 和笔记对话\n\n打开右侧的「笔记对话」，可以发送整篇文档、选中文字或当前分组。"
             )],
             templates: []
         )

@@ -1,0 +1,14 @@
+{
+  "name": "wenye-editor",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@milkdown/crepe": "7.25.0",
+    "@milkdown/kit": "7.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
