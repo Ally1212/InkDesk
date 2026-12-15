@@ -62,3 +62,9 @@ xcodebuild -project InkDesk.xcodeproj -scheme InkDesk \
 自动化测试可使用 `INKDESK_LIBRARY_PATH` 环境变量指定临时笔记库。
 
 功能范围与验收项见 [需求与验收](需求与验收.md)。
+
+## 开源许可
+
+文页的原创代码和文档采用 [MIT 许可证](LICENSE)。保留版权和许可声明即可使用、修改和再分发，也可用于商业项目。
+
+随应用分发的第三方组件各自适用原许可证，见[编辑器依赖声明](Sources/EditorAssets/THIRD_PARTY_NOTICES.txt)和 [swift-cmark 许可声明](Sources/ThirdParty/swift-cmark-COPYING.txt)。
