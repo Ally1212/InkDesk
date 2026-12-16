@@ -3,6 +3,7 @@ import Foundation
 struct MarkdownLibraryIndex: Codable {
     static let fileName = ".wenye-library.json"
     static let documentsDirectory = "Markdown"
+    static let inspirationsDirectory = "灵感"
 
     var formatVersion = 1
     var groups: [NoteGroup]
@@ -15,6 +16,8 @@ struct MarkdownLibraryIndex: Codable {
         var title: String
         var modified: Date
         var diaryDay: String?
+        var inspirationVolume: Int?
+        var inspirationDay: String?
 
         init(_ note: Note) {
             id = note.id
@@ -22,6 +25,8 @@ struct MarkdownLibraryIndex: Codable {
             title = note.title
             modified = note.modified
             diaryDay = note.diaryDay
+            inspirationVolume = note.inspirationVolume
+            inspirationDay = note.inspirationDay
         }
     }
 
@@ -38,13 +43,31 @@ struct MarkdownLibraryIndex: Codable {
             .appendingPathExtension("md")
     }
 
+    static func file(for note: Note, nextTo index: URL) throws -> URL {
+        guard let day = note.inspirationDay else { return file(for: note.id, nextTo: index) }
+        guard InspirationTimeline.isValidDay(day), note.inspirationVolume == nil,
+              note.groupID == InspirationTimeline.groupID else { throw MarkdownLibraryError.invalidIndex }
+        return index.deletingLastPathComponent()
+            .appendingPathComponent(documentsDirectory, isDirectory: true)
+            .appendingPathComponent(inspirationsDirectory, isDirectory: true)
+            .appendingPathComponent(day).appendingPathExtension("md")
+    }
+
     func load(nextTo index: URL) throws -> LibrarySnapshot {
         guard formatVersion == 1 else { throw MarkdownLibraryError.unsupportedIndex }
         guard Set(notes.map(\.id)).count == notes.count else { throw MarkdownLibraryError.invalidIndex }
+        let days = notes.compactMap(\.inspirationDay)
+        guard Set(days).count == days.count else { throw MarkdownLibraryError.invalidIndex }
         let loaded = try notes.map { entry in
-            let file = try MarkdownFile.read(from: Self.file(for: entry.id, nextTo: index))
-            return Note(id: entry.id, groupID: entry.groupID, title: entry.title, body: file.text,
-                        modified: entry.modified, diaryDay: entry.diaryDay)
+            var note = Note(id: entry.id, groupID: entry.groupID, title: entry.title, body: "",
+                            modified: entry.modified, diaryDay: entry.diaryDay,
+                            inspirationVolume: entry.inspirationVolume, inspirationDay: entry.inspirationDay)
+            let url = try Self.file(for: note, nextTo: index)
+            let file = try MarkdownFile.read(from: url)
+            note.body = file.text
+            note.modified = !note.isInspiration ? entry.modified
+                : (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? entry.modified
+            return note
         }
         return LibrarySnapshot(groups: groups, notes: loaded, templates: templates)
     }
@@ -58,7 +81,7 @@ enum MarkdownLibraryError: LocalizedError {
         case .unsupportedIndex: return "此笔记库由其他版本创建。"
         case .invalidIndex: return "笔记库索引格式无效。"
         case .indexChanged: return "笔记库索引已在磁盘上变动。请先保留当前未保存的内容。"
-        case .symbolicLink: return "Markdown 子目录不能是符号链接。"
+        case .symbolicLink: return "Markdown 或灵感子目录不能是符号链接。"
         case .changedOutsideApp(let title): return "「\(title)」的 Markdown 文件已在磁盘上变动。请先保留两份内容。"
         }
     }

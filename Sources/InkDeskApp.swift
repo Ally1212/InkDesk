@@ -3,17 +3,37 @@ import UniformTypeIdentifiers
 
 @main
 struct InkDeskApp: App {
+    @AppStorage("editorZoom") private var editorZoom = 1.0
+    @NSApplicationDelegateAdaptor(InkDeskAppDelegate.self) private var appDelegate
+
     var body: some Scene {
         Window("文档", id: "library") {
-            LibraryWindow()
+            LibraryWindow(inspirationIsland: appDelegate.inspirationIsland)
                 .frame(minWidth: 1000, minHeight: 620)
         }
         .defaultSize(width: 1240, height: 770)
         .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Button("记灵感") { appDelegate.inspirationIsland.open() }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(appDelegate.inspirationIsland.library?.isReadOnly != false)
+                Divider()
+                Button("放大文档") { editorZoom = EditorZoom.stepped(editorZoom, by: 0.1) }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .disabled(EditorZoom.clamped(editorZoom) >= EditorZoom.range.upperBound)
+                Button("缩小文档") { editorZoom = EditorZoom.stepped(editorZoom, by: -0.1) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(EditorZoom.clamped(editorZoom) <= EditorZoom.range.lowerBound)
+                Button("恢复实际大小（100%）") { editorZoom = 1 }
+                    .keyboardShortcut("0", modifiers: .command)
+            }
+        }
     }
 }
 
 private struct LibraryWindow: View {
+    let inspirationIsland: InspirationIsland
     @AppStorage("libraryFolder") private var libraryFolder = ""
     @State private var library: Library?
     @State private var incomingFiles: [URL] = []
@@ -43,6 +63,9 @@ private struct LibraryWindow: View {
             }
         }
         .onAppear(perform: openSavedLibrary)
+        .onChange(of: library?.location, initial: true) {
+            if let library { inspirationIsland.attach(to: library) }
+        }
         .onOpenURL { incomingFiles.append($0) }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             do {

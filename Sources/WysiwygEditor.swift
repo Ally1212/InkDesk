@@ -2,6 +2,20 @@ import AppKit
 import SwiftUI
 import WebKit
 
+enum EditorZoom {
+    static let range = 0.5...2.0
+    static let presets = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+    static func clamped(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    static func stepped(_ value: Double, by delta: Double) -> Double {
+        clamped(((clamped(value) + delta) * 100).rounded() / 100)
+    }
+}
+
 enum WysiwygMessage: Equatable {
     case ready
     case markdown(String)
@@ -44,6 +58,7 @@ struct WysiwygEditor: NSViewRepresentable {
 
     let text: String
     let editable: Bool
+    let zoom: Double
     let onChange: (String) -> Void
     let onSelection: (String) -> Void
 
@@ -57,7 +72,7 @@ struct WysiwygEditor: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
-        context.coordinator.update(text: text, editable: editable)
+        context.coordinator.update(text: text, editable: editable, zoom: zoom)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -77,6 +92,7 @@ struct WysiwygEditor: NSViewRepresentable {
             webView.navigationDelegate = self
             webView.underPageBackgroundColor = .textBackgroundColor
             webView.allowsMagnification = false
+            webView.pageZoom = EditorZoom.clamped(parent.zoom)
             webView.setAccessibilityIdentifier("note-body")
             webView.setAccessibilityLabel("文档正文")
             self.webView = webView
@@ -127,9 +143,11 @@ struct WysiwygEditor: NSViewRepresentable {
             webView.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
         }
 
-        func update(text: String, editable: Bool) {
+        func update(text: String, editable: Bool, zoom: Double) {
             desiredText = text
             desiredEditable = editable
+            let scale = CGFloat(EditorZoom.clamped(zoom))
+            if webView?.pageZoom != scale { webView?.pageZoom = scale }
             synchronize()
         }
 

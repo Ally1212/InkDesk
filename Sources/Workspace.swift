@@ -4,6 +4,8 @@ import SwiftUI
 struct Workspace: View {
     let library: Library
     @Binding var incomingFiles: [URL]
+    @AppStorage("editorZoom") private var editorZoom = 1.0
+    @AppStorage("sidebarGroupsExpanded") private var sidebarGroupsExpanded = true
     @State private var chat = ChatSession()
     @State private var groupID: UUID?
     @State private var noteID: UUID?
@@ -16,8 +18,17 @@ struct Workspace: View {
     @State private var exportingMarkdown = false
     @State private var markdownExport: MarkdownFile?
     @State private var markdownExportName = ""
+    @State private var preparingArchive = false
+    @State private var exportingArchive = false
+    @State private var markdownArchive: MarkdownArchive?
+    @State private var archiveExportName = ""
+    @State private var exportedArchiveURL: URL?
     @State private var fileError: String?
 
+    private var zoom: Double { EditorZoom.clamped(editorZoom) }
+    private var viewingInspiration: Bool { groupID == InspirationTimeline.groupID }
+    private var canCreateNote: Bool { !library.isReadOnly && !viewingInspiration }
+    private var canEditNote: Bool { !library.isReadOnly && note?.isInspiration != true }
     private var group: NoteGroup? { library.data.groups.first { $0.id == groupID } }
     private var note: Note? { library.data.notes.first { $0.id == noteID } }
     private var visibleNotes: [Note] { library.notes(in: groupID, matching: search) }
@@ -40,18 +51,15 @@ struct Workspace: View {
                 .padding(10)
                 .background(Color.orange.opacity(0.15))
             }
-            HStack(spacing: 0) {
-                sidebar.frame(width: 177)
-                Divider()
-                documentList.frame(width: 228)
-                Divider()
-                editor.frame(maxWidth: .infinity, maxHeight: .infinity)
+            HSplitView {
+                sidebar.frame(minWidth: 160, idealWidth: 177, maxWidth: 240)
+                documentList.frame(minWidth: 180, idealWidth: 228, maxWidth: 400)
+                editor.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                 if showChat {
-                    Divider()
-                    ChatPane(chat: chat, scope: $scope, context: context, canAppend: note != nil && !library.isReadOnly) {
+                    ChatPane(chat: chat, scope: $scope, context: context, canAppend: note != nil && canEditNote) {
                         appendReply($0)
                     }
-                    .frame(width: 310)
+                    .frame(minWidth: 260, idealWidth: 310, maxWidth: 500)
                 }
             }
         }
@@ -63,7 +71,7 @@ struct Workspace: View {
                 }
                 .accessibilityIdentifier("new-note")
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(library.isReadOnly)
+                .disabled(!canCreateNote)
                 Button {
                     showChat.toggle()
                     if showChat { chat.refresh() }
@@ -75,6 +83,7 @@ struct Workspace: View {
             }
         }
         .onAppear {
+            editorZoom = zoom
             if noteID == nil { showNote(visibleNotes.first?.id) }
             chat.refresh()
         }
@@ -94,7 +103,15 @@ struct Workspace: View {
                       contentType: MarkdownFile.contentType, defaultFilename: markdownExportName) { result in
             if case .failure(let error) = result { fileError = error.localizedDescription }
         }
-        .alert("Markdown 文件操作失败", isPresented: Binding(
+        .fileExporter(isPresented: $exportingArchive, document: markdownArchive,
+                      contentType: .zip, defaultFilename: archiveExportName) { result in
+            markdownArchive = nil
+            switch result {
+            case .success(let url): exportedArchiveURL = url
+            case .failure(let error): fileError = error.localizedDescription
+            }
+        }
+        .alert("文件操作失败", isPresented: Binding(
             get: { fileError != nil },
             set: { if !$0 { fileError = nil } }
         )) {
@@ -108,6 +125,9 @@ struct Workspace: View {
         .onChange(of: noteID) {
             selection = ""
             if scope == .selection { scope = .document }
+        }
+        .onChange(of: visibleNotes.first?.id) { _, first in
+            if viewingInspiration && noteID == nil { showNote(first) }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -124,81 +144,88 @@ struct Workspace: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(spacing: 4) {
-                sidebarButton("全部文档", icon: "tray", selected: groupID == nil) { selectGroup(nil) }
-                sidebarButton("今日日记", icon: "calendar") { openDiary() }
-                    .disabled(library.isReadOnly)
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                WorkspaceNavigation(groups: library.data.groups, selectedGroupID: groupID,
+                                    groupsExpanded: $sidebarGroupsExpanded, canEditGroups: !library.isReadOnly,
+                                    onSelect: selectGroup, onEdit: { activeSheet = .group($0) },
+                                    onExport: { exportArchive(group: $0) },
+                                    canExport: { !preparingArchive && !exportingArchive && !library.notes(in: $0.id).isEmpty })
             }
-            VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            HStack(spacing: 8) {
+                Button { exportArchive() } label: {
+                    Label(preparingArchive ? "打包中…" : "导出", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 12))
+                        .frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("e", modifiers: [.command, .shift, .option])
+                .accessibilityLabel("导出全部文档")
+                .accessibilityIdentifier("export-markdown-archive")
+                .help("将全部笔记导出为 Markdown ZIP 压缩包")
+                .disabled(preparingArchive || exportingArchive || library.data.notes.isEmpty)
+                Spacer(minLength: 0)
+                Menu {
+                    Button("今日日记", action: openDiary)
+                        .disabled(library.isReadOnly)
+                    Divider()
+                    Button("导入 Markdown") { importingMarkdown = true }
+                        .keyboardShortcut("o", modifiers: .command)
+                        .disabled(library.isReadOnly)
+                    Button("管理模板") { activeSheet = .templates }
+                        .disabled(library.isReadOnly)
+                    Button("打开笔记文件夹") { NSWorkspace.shared.open(library.documentsFolder) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 28, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("更多操作")
+                .accessibilityIdentifier("sidebar-more")
+                .help("日记、导入与笔记库设置")
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            if preparingArchive {
                 HStack {
-                    Text("分组").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { activeSheet = .group(nil) } label: {
-                        Image(systemName: "plus.circle")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("新建分组")
-                    .accessibilityIdentifier("new-group")
-                    .help("新建分组")
-                    .disabled(library.isReadOnly)
+                    ProgressView().controlSize(.small)
+                    Text("正在打包 Markdown…").font(.caption)
                 }
                 .padding(.horizontal, 10)
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(library.data.groups) { item in
-                            sidebarButton(item.name, icon: "folder", selected: groupID == item.id) {
-                                selectGroup(item.id)
-                            }
-                            .contextMenu {
-                                Button("编辑分组") { activeSheet = .group(item) }
-                                    .disabled(library.isReadOnly)
-                            }
-                        }
-                    }
+                .accessibilityIdentifier("archive-progress")
+            } else if let exportedArchiveURL {
+                Button("在 Finder 中查看导出") {
+                    NSWorkspace.shared.activateFileViewerSelecting([exportedArchiveURL])
                 }
+                .font(.caption)
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 10)
+                .help(exportedArchiveURL.path)
+                .accessibilityIdentifier("reveal-markdown-archive")
             }
-            Spacer(minLength: 0)
-            Divider().padding(.horizontal, 8)
-            sidebarButton("导入 Markdown", icon: "square.and.arrow.down") { importingMarkdown = true }
-                .keyboardShortcut("o", modifiers: .command)
-                .disabled(library.isReadOnly)
-            sidebarButton("管理模板", icon: "doc.on.doc") { activeSheet = .templates }
-                .disabled(library.isReadOnly)
-            sidebarButton("打开笔记文件夹", icon: "folder") { NSWorkspace.shared.open(library.documentsFolder) }
-                .help(library.documentsFolder.path)
         }
-        .padding(12)
+        .padding(.horizontal, 10)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .background(Color.inkSidebar)
-    }
-
-    private func sidebarButton(_ title: String, icon: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .foregroundStyle(selected ? Color.inkAccent : Color.primary)
-                .background(selected ? Color.inkAccent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var documentList: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(group?.name ?? "全部文档")
+                    Text(viewingInspiration ? InspirationTimeline.groupName : group?.name ?? "全部文档")
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 4)
                     Menu {
                         Button("使用默认模板") { create(library.template(for: groupID)) }
+                        Button("今日日记", action: openDiary)
                         Divider()
                         ForEach(library.templates) { template in
                             Button(template.name) { create(template) }
@@ -214,7 +241,7 @@ struct Workspace: View {
                     .fixedSize()
                     .accessibilityLabel("从模板新建")
                     .help("从模板新建")
-                    .disabled(library.isReadOnly)
+                    .disabled(!canCreateNote)
                 }
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -279,7 +306,7 @@ struct Workspace: View {
                 HStack {
                     Menu {
                         Button("未分组") { move(note.id, to: nil) }
-                        ForEach(library.data.groups) { destination in
+                        ForEach(library.data.groups.filter { $0.id != InspirationTimeline.groupID }) { destination in
                             Button(destination.name) { move(note.id, to: destination.id) }
                         }
                     } label: {
@@ -288,7 +315,7 @@ struct Workspace: View {
                     .accessibilityLabel("移动文档")
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .disabled(library.isReadOnly)
+                    .disabled(!canEditNote)
                     Spacer()
                     Button {
                         markdownExport = MarkdownFile(text: note.body)
@@ -311,17 +338,18 @@ struct Workspace: View {
                     get: { library.data.notes.first { $0.id == note.id }?.title ?? "" },
                     set: { value in library.updateNote(note.id) { $0.title = value } }
                 ))
-                .font(.system(size: 34, weight: .semibold, design: .serif))
+                .font(.system(size: 34 * zoom, weight: .semibold, design: .serif))
                 .textFieldStyle(.plain)
                 .accessibilityLabel("文档标题")
                 .accessibilityIdentifier("note-title")
-                .disabled(library.isReadOnly)
+                .disabled(!canEditNote)
                 .padding(.horizontal, 26)
                 .padding(.top, 28)
                 .padding(.bottom, 7)
                 WysiwygEditor(
                     text: note.body,
-                    editable: !library.isReadOnly,
+                    editable: canEditNote,
+                    zoom: zoom,
                     onChange: { value in
                         library.updateNote(note.id) { $0.body = value }
                     },
@@ -336,7 +364,10 @@ struct Workspace: View {
                 HStack {
                     Text("Markdown")
                     Spacer()
+                    zoomControls
+                    Divider().frame(height: 12)
                     Text(selection.isEmpty ? "\(note.body.count) 字符" : "已选 \(selection.count) 字符")
+                        .lineLimit(1)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -346,12 +377,84 @@ struct Workspace: View {
             .background(Color.inkPaper)
         } else {
             ContentUnavailableView {
-                Label("选择或新建文档", systemImage: "doc.text")
+                if viewingInspiration {
+                    Label("还没有灵感", systemImage: "sparkle")
+                } else {
+                    Label("选择或新建文档", systemImage: "doc.text")
+                }
+            } description: {
+                if viewingInspiration { Text("点击屏幕顶部「记灵感」开始记录。") }
             } actions: {
-                Button("新建文档") { create(library.template(for: groupID)) }
-                    .disabled(library.isReadOnly)
+                if !viewingInspiration {
+                    Button("新建文档") { create(library.template(for: groupID)) }
+                        .disabled(!canCreateNote)
+                }
             }
             .background(Color.inkPaper)
+        }
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                editorZoom = EditorZoom.stepped(zoom, by: -0.1)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+            }
+            .accessibilityLabel("缩小文档")
+            .accessibilityIdentifier("zoom-out")
+            .help("缩小文档（⌘−）")
+            .disabled(zoom <= EditorZoom.range.lowerBound)
+            Menu {
+                Button("恢复实际大小（100%）") { editorZoom = 1 }
+                Divider()
+                ForEach(EditorZoom.presets, id: \.self) { scale in
+                    Button("\(Int((scale * 100).rounded()))%") { editorZoom = scale }
+                }
+            } label: {
+                Text("\(Int((zoom * 100).rounded()))%")
+                    .monospacedDigit()
+                    .frame(minWidth: 36)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("文档缩放")
+            .accessibilityValue("\(Int((zoom * 100).rounded()))%")
+            .accessibilityIdentifier("editor-zoom")
+            .help("选择缩放比例，设置会自动保存")
+            Button {
+                editorZoom = EditorZoom.stepped(zoom, by: 0.1)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+            }
+            .accessibilityLabel("放大文档")
+            .accessibilityIdentifier("zoom-in")
+            .help("放大文档（⌘+）")
+            .disabled(zoom >= EditorZoom.range.upperBound)
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func exportArchive(group: NoteGroup? = nil) {
+        guard !preparingArchive, !exportingArchive else { return }
+        let snapshot = library.data
+        let groupID = group?.id
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        archiveExportName = MarkdownArchive.exportName(from: "\(group?.name ?? "文页")-Markdown-\(formatter.string(from: .now))")
+        exportedArchiveURL = nil
+        preparingArchive = true
+        Task { @MainActor in
+            defer { preparingArchive = false }
+            do {
+                markdownArchive = try await Task.detached(priority: .userInitiated) {
+                    try MarkdownArchive.create(from: snapshot, groupID: groupID)
+                }.value
+                exportingArchive = true
+            } catch {
+                fileError = error.localizedDescription
+            }
         }
     }
 
@@ -362,6 +465,7 @@ struct Workspace: View {
     }
 
     private func selectGroup(_ id: UUID?) {
+        if let id, id != InspirationTimeline.groupID { sidebarGroupsExpanded = true }
         groupID = id
         search = ""
         showNote(library.notes(in: id).first?.id)
@@ -372,6 +476,7 @@ struct Workspace: View {
     }
 
     private func create(_ template: NoteTemplate) {
+        guard canCreateNote else { return }
         guard let id = library.createNote(group: groupID, template: template) else { return }
         search = ""
         showNote(id)
@@ -382,7 +487,9 @@ struct Workspace: View {
         do {
             let file = try MarkdownFile.read(from: url)
             let title = url.deletingPathExtension().lastPathComponent
-            guard let id = library.importMarkdown(file, title: title, group: groupID) else { return }
+            let destination = viewingInspiration ? nil : groupID
+            guard let id = library.importMarkdown(file, title: title, group: destination) else { return }
+            if viewingInspiration { groupID = nil }
             search = ""
             showNote(id)
         } catch {

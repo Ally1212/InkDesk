@@ -32,6 +32,10 @@ struct Note: Codable, Identifiable {
     var body: String
     var modified = Date()
     var diaryDay: String?
+    var inspirationVolume: Int?
+    var inspirationDay: String?
+
+    var isInspiration: Bool { inspirationDay != nil || inspirationVolume != nil }
 
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名文档" : title
@@ -145,13 +149,19 @@ final class Library {
                     && (search.isEmpty || note.title.localizedStandardContains(search)
                         || note.body.localizedStandardContains(search))
             }
-            .sorted { $0.modified > $1.modified }
+            .sorted {
+                if group == InspirationTimeline.groupID, $0.inspirationDay != $1.inspirationDay {
+                    return ($0.inspirationDay ?? "") > ($1.inspirationDay ?? "")
+                }
+                return $0.modified > $1.modified
+            }
     }
 
     @discardableResult
     func saveGroup(id: UUID? = nil, name: String, templateID: String) -> UUID? {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isReadOnly, !cleanName.isEmpty, templates.contains(where: { $0.id == templateID }) else {
+        guard !isReadOnly, id != InspirationTimeline.groupID, !cleanName.isEmpty,
+              templates.contains(where: { $0.id == templateID }) else {
             return nil
         }
         if let id, let index = data.groups.firstIndex(where: { $0.id == id }) {
@@ -181,7 +191,7 @@ final class Library {
     }
 
     func createNote(group: UUID?, template: NoteTemplate, date: Date = .now) -> UUID? {
-        guard !isReadOnly else { return nil }
+        guard !isReadOnly, group != InspirationTimeline.groupID else { return nil }
         let day = dateKey(date)
         let diaryDay = template.id == NoteTemplate.diary.id ? day : nil
         if let diaryDay, let existing = data.notes.first(where: { $0.diaryDay == diaryDay && $0.groupID == group }) {
@@ -196,7 +206,7 @@ final class Library {
     }
 
     func importMarkdown(_ file: MarkdownFile, title: String, group: UUID?) -> UUID? {
-        guard !isReadOnly else { return nil }
+        guard !isReadOnly, group != InspirationTimeline.groupID else { return nil }
         return insert(Note(groupID: group, title: title, body: file.text))
     }
 
@@ -223,12 +233,48 @@ final class Library {
     }
 
     func updateNote(_ id: UUID, change: (inout Note) -> Void) {
-        guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }) else { return }
+        guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }),
+              !data.notes[index].isInspiration else { return }
         let oldBody = data.notes[index].body
         change(&data.notes[index])
         if !data.notes[index].body.utf8.elementsEqual(oldBody.utf8) { dirtyBodies.insert(id) }
         data.notes[index].modified = .now
         persist()
+    }
+
+    @discardableResult
+    func captureInspiration(_ draft: String, at timestamp: Date = .now, timeZone: TimeZone = .current) throws -> UUID {
+        guard !isReadOnly else { throw InspirationSaveError.readOnly }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw InspirationSaveError.empty }
+
+        if storageError != nil {
+            persist()
+            if let storageError { throw InspirationSaveError.library(storageError) }
+        }
+        let timeline = InspirationTimeline(timestamp: timestamp, timeZone: timeZone)
+        let day = timeline.day
+        guard InspirationTimeline.isValidDay(day) else { throw MarkdownLibraryError.invalidIndex }
+        let index: Int
+        if let existing = data.notes.firstIndex(where: { $0.inspirationDay == day }) {
+            index = existing
+        } else {
+            let groupID = InspirationTimeline.groupID
+            if !data.groups.contains(where: { $0.id == groupID }) {
+                data.groups.append(NoteGroup(id: groupID, name: InspirationTimeline.groupName, templateID: NoteTemplate.blank.id))
+            }
+            index = data.notes.count
+            _ = insert(Note(groupID: groupID, title: day, body: "", modified: timestamp, inspirationDay: day))
+            if let storageError { throw InspirationSaveError.library(storageError) }
+        }
+
+        var note = data.notes[index]
+        note.body = timeline.appending(text, to: note.body)
+        note.modified = timestamp
+        try validateStorage()
+        try writeBody(note)
+        data.notes[index] = note
+        return note.id
     }
 
     func persist() {
@@ -239,26 +285,14 @@ final class Library {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
             }
-            guard try Self.readIfPresent(location) == savedIndex else { throw MarkdownLibraryError.indexChanged }
             let documents = documentsFolder
             if !FileManager.default.fileExists(atPath: documents.path) {
                 try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: false,
                                                         attributes: [.posixPermissions: 0o700])
             }
-            if try documents.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
-                throw MarkdownLibraryError.symbolicLink
-            }
+            try validateStorage()
             for note in data.notes where dirtyBodies.contains(note.id) {
-                let file = MarkdownLibraryIndex.file(for: note.id, nextTo: location)
-                let bytes = MarkdownFile(text: note.body).data
-                let stored = try Self.readIfPresent(file)
-                if stored != bytes {
-                    let expected = savedBodies[note.id].map { Data($0.utf8) }
-                    guard stored == expected else { throw MarkdownLibraryError.changedOutsideApp(note.displayTitle) }
-                    try bytes.write(to: file, options: .atomic)
-                }
-                savedBodies[note.id] = note.body
-                dirtyBodies.remove(note.id)
+                try writeBody(note)
             }
             let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(data))
             try encoded.write(to: location, options: .atomic)
@@ -267,5 +301,34 @@ final class Library {
         } catch {
             storageError = "保存失败。\(error.localizedDescription)"
         }
+    }
+
+    private func validateStorage() throws {
+        guard try Self.readIfPresent(location) == savedIndex else { throw MarkdownLibraryError.indexChanged }
+        if try documentsFolder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+            throw MarkdownLibraryError.symbolicLink
+        }
+        let inspirations = documentsFolder.appendingPathComponent(MarkdownLibraryIndex.inspirationsDirectory)
+        if FileManager.default.fileExists(atPath: inspirations.path),
+           try inspirations.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+            throw MarkdownLibraryError.symbolicLink
+        }
+    }
+
+    private func writeBody(_ note: Note) throws {
+        let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
+        if note.inspirationDay != nil, !FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        let bytes = MarkdownFile(text: note.body).data
+        let stored = try Self.readIfPresent(file)
+        if stored != bytes {
+            let expected = savedBodies[note.id].map { Data($0.utf8) }
+            guard stored == expected else { throw MarkdownLibraryError.changedOutsideApp(note.displayTitle) }
+            try bytes.write(to: file, options: .atomic)
+        }
+        savedBodies[note.id] = note.body
+        dirtyBodies.remove(note.id)
     }
 }
