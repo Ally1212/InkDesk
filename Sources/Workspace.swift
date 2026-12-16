@@ -5,6 +5,7 @@ struct Workspace: View {
     let library: Library
     @Binding var incomingFiles: [URL]
     @AppStorage("editorZoom") private var editorZoom = 1.0
+    @AppStorage("workspaceZoom") private var workspaceZoom = 1.0
     @AppStorage("sidebarGroupsExpanded") private var sidebarGroupsExpanded = true
     @State private var chat = ChatSession()
     @State private var groupID: UUID?
@@ -26,6 +27,7 @@ struct Workspace: View {
     @State private var fileError: String?
 
     private var zoom: Double { EditorZoom.clamped(editorZoom) }
+    private var workspaceScale: WorkspaceScale { WorkspaceScale(zoom: workspaceZoom) }
     private var viewingInspiration: Bool { groupID == InspirationTimeline.groupID }
     private var canCreateNote: Bool { !library.isReadOnly && !viewingInspiration }
     private var canEditNote: Bool { !library.isReadOnly && note?.isInspiration != true }
@@ -52,8 +54,10 @@ struct Workspace: View {
                 .background(Color.orange.opacity(0.15))
             }
             HSplitView {
-                sidebar.frame(minWidth: 160, idealWidth: 177, maxWidth: 240)
-                documentList.frame(minWidth: 180, idealWidth: 228, maxWidth: 400)
+                sidebar.frame(minWidth: workspaceScale.sidebarMinimumWidth, idealWidth: workspaceScale.sidebarIdealWidth,
+                              maxWidth: workspaceScale.sidebarMaximumWidth)
+                documentList.frame(minWidth: workspaceScale.listMinimumWidth, idealWidth: workspaceScale.listIdealWidth,
+                                   maxWidth: workspaceScale.listMaximumWidth)
                 editor.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                 if showChat {
                     ChatPane(chat: chat, scope: $scope, context: context, canAppend: note != nil && canEditNote) {
@@ -66,6 +70,7 @@ struct Workspace: View {
         .tint(.inkAccent)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                WorkspaceZoomMenu(zoom: $workspaceZoom)
                 Button { create(library.template(for: groupID)) } label: {
                     Label("新建文档", systemImage: "square.and.pencil")
                 }
@@ -84,6 +89,7 @@ struct Workspace: View {
         }
         .onAppear {
             editorZoom = zoom
+            workspaceZoom = workspaceScale.zoom
             if noteID == nil { showNote(visibleNotes.first?.id) }
             chat.refresh()
         }
@@ -144,20 +150,21 @@ struct Workspace: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: workspaceScale.points(10)) {
             ScrollView {
                 WorkspaceNavigation(groups: library.data.groups, selectedGroupID: groupID,
                                     groupsExpanded: $sidebarGroupsExpanded, canEditGroups: !library.isReadOnly,
                                     onSelect: selectGroup, onEdit: { activeSheet = .group($0) },
                                     onExport: { exportArchive(group: $0) },
-                                    canExport: { !preparingArchive && !exportingArchive && !library.notes(in: $0.id).isEmpty })
+                                    canExport: { !preparingArchive && !exportingArchive && !library.notes(in: $0.id).isEmpty },
+                                    zoom: workspaceScale.zoom)
             }
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: workspaceScale.points(8)) {
                 Button { exportArchive() } label: {
                     Label(preparingArchive ? "打包中…" : "导出", systemImage: "square.and.arrow.up")
-                        .font(.system(size: 12))
-                        .frame(minHeight: 30)
+                        .font(.system(size: workspaceScale.points(12)))
+                        .frame(minHeight: max(28, workspaceScale.points(30)))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("e", modifiers: [.command, .shift, .option])
@@ -178,7 +185,8 @@ struct Workspace: View {
                     Button("打开笔记文件夹") { NSWorkspace.shared.open(library.documentsFolder) }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .frame(width: 28, height: 30)
+                        .font(.system(size: workspaceScale.points(13)))
+                        .frame(width: workspaceScale.controlSize, height: max(28, workspaceScale.points(30)))
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
@@ -189,37 +197,37 @@ struct Workspace: View {
                 .help("日记、导入与笔记库设置")
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, workspaceScale.points(8))
             if preparingArchive {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("正在打包 Markdown…").font(.caption)
+                    Text("正在打包 Markdown…").font(.system(size: workspaceScale.points(11)))
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, workspaceScale.points(10))
                 .accessibilityIdentifier("archive-progress")
             } else if let exportedArchiveURL {
                 Button("在 Finder 中查看导出") {
                     NSWorkspace.shared.activateFileViewerSelecting([exportedArchiveURL])
                 }
-                .font(.caption)
+                .font(.system(size: workspaceScale.points(11)))
                 .buttonStyle(.borderless)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, workspaceScale.points(10))
                 .help(exportedArchiveURL.path)
                 .accessibilityIdentifier("reveal-markdown-archive")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
+        .padding(.horizontal, workspaceScale.points(10))
+        .padding(.top, workspaceScale.points(14))
+        .padding(.bottom, workspaceScale.points(8))
         .background(Color.inkSidebar)
     }
 
     private var documentList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: workspaceScale.points(12)) {
                 HStack {
                     Text(viewingInspiration ? InspirationTimeline.groupName : group?.name ?? "全部文档")
-                        .font(.title3.weight(.semibold))
+                        .font(.system(size: workspaceScale.points(15), weight: .semibold))
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 4)
@@ -236,6 +244,7 @@ struct Workspace: View {
                         }
                     } label: {
                         Image(systemName: "plus")
+                            .font(.system(size: workspaceScale.points(13)))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -243,55 +252,60 @@ struct Workspace: View {
                     .help("从模板新建")
                     .disabled(!canCreateNote)
                 }
-                HStack(spacing: 7) {
+                HStack(spacing: workspaceScale.points(7)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("搜索文档", text: $search)
                         .textFieldStyle(.plain)
+                        .accessibilityLabel("搜索文档")
+                        .accessibilityIdentifier("note-search")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain)
                             .accessibilityLabel("清空搜索")
                     }
                 }
-                .padding(8)
-                .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                .font(.system(size: workspaceScale.points(13)))
+                .padding(workspaceScale.points(8))
+                .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: workspaceScale.points(7)))
                 Text("\(visibleNotes.count) 篇文档")
-                    .font(.caption)
+                    .font(.system(size: workspaceScale.points(11)))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 16)
+            .padding(.horizontal, workspaceScale.points(15))
+            .padding(.vertical, workspaceScale.points(16))
             Divider()
             if visibleNotes.isEmpty {
                 Text(search.isEmpty ? "此处还没有文档" : "未找到匹配文档")
+                    .font(.system(size: workspaceScale.points(13)))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 22)
+                    .padding(.top, workspaceScale.points(22))
             }
             ScrollView {
-                LazyVStack(spacing: 4) {
+                LazyVStack(spacing: workspaceScale.points(4)) {
                     ForEach(visibleNotes) { item in
                         Button {
                             if noteID != item.id { showNote(item.id) }
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(item.displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            VStack(alignment: .leading, spacing: workspaceScale.points(6)) {
+                                Text(item.displayTitle)
+                                    .font(.system(size: workspaceScale.points(14), weight: .semibold)).lineLimit(1)
                                 Text(snippet(item.body))
-                                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                                    .font(.system(size: workspaceScale.points(11))).lineLimit(1).foregroundStyle(.secondary)
                                 Text(item.modified, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN")))
-                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .font(.system(size: workspaceScale.points(10))).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
+                            .padding(workspaceScale.points(10))
                             .background(noteID == item.id ? Color.inkAccent.opacity(0.14) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
+                                        in: RoundedRectangle(cornerRadius: workspaceScale.points(8)))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(noteID == item.id ? .isSelected : [])
                     }
                 }
-                .padding(8)
+                .padding(workspaceScale.points(8))
             }
         }
         .background(Color.inkSidebar.opacity(0.4))

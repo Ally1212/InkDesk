@@ -2,6 +2,41 @@ import Foundation
 import XCTest
 
 final class WorkspaceUITests: XCTestCase {
+    func testWorkspaceZoomIsIndependentAndSurvivesRelaunch() throws {
+        continueAfterFailure = false
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-workspace-zoom-ui-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = XCUIApplication()
+        app.launchArguments += ["-editorZoom", "1.0"]
+        app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
+        app.launch()
+        defer { app.terminate() }
+        let workspaceZoom = app.descendants(matching: .any).matching(identifier: "workspace-zoom").firstMatch
+        XCTAssertTrue(workspaceZoom.waitForExistence(timeout: 10))
+        let title = app.textFields["note-title"].value as? String
+        workspaceZoom.click()
+        app.menuItems["80%"].click()
+        XCTAssertEqual(workspaceZoom.value as? String, "80%")
+        let editorZoom = app.descendants(matching: .any).matching(identifier: "editor-zoom").firstMatch
+        XCTAssertEqual(editorZoom.value as? String, "100%")
+        XCTAssertEqual(app.textFields["note-title"].value as? String, title)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceZoom.waitForExistence(timeout: 10))
+        XCTAssertEqual(workspaceZoom.value as? String, "80%")
+        workspaceZoom.click()
+        app.menuItems["150%"].click()
+        XCTAssertEqual(workspaceZoom.value as? String, "150%")
+        XCTAssertTrue(app.textFields["note-search"].isHittable)
+        XCTAssertTrue(app.buttons["export-markdown-archive"].isHittable)
+        workspaceZoom.click()
+        app.menuItems["缩小侧栏与列表"].click()
+        XCTAssertEqual(workspaceZoom.value as? String, "140%")
+        workspaceZoom.click()
+        app.menuItems["恢复侧栏与列表大小（100%）"].click()
+        XCTAssertEqual(workspaceZoom.value as? String, "100%")
+    }
+
     func testCompactSidebarHidesSecondaryActionsAndCanCollapseGroups() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-sidebar-ui-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }

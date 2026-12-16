@@ -33,6 +33,26 @@ final class WorkspaceNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testNavigationScalesItsLayoutInBothDirections() throws {
+        let groups = sampleGroups()
+        let small = try render(groups: groups, zoom: 0.8, name: "Sidebar at 80 percent")
+        let normal = try render(groups: groups, name: "Sidebar at 100 percent")
+        let large = try render(groups: groups, zoom: 1.5, name: "Sidebar at 150 percent")
+        XCTAssertLessThan(small.height, normal.height)
+        XCTAssertGreaterThan(large.height, normal.height)
+        XCTAssertGreaterThan(large.height, small.height * 1.4)
+    }
+
+    @MainActor
+    func testLargeNavigationFitsNarrowDarkAndReadOnlySidebars() throws {
+        let groups = [NoteGroup(name: "放大后较长的分组名称依然可用", templateID: "blank")]
+        let size = try render(groups: groups, selected: groups[0].id, width: 130, canEdit: false,
+                              zoom: 1.5, appearance: .darkAqua, name: "Large narrow dark sidebar")
+        XCTAssertEqual(size.width, 150)
+        XCTAssertLessThan(size.height, 300)
+    }
+
+    @MainActor
     func testWorkspaceWithManyGroupsRendersAtMinimumWindowSize() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-sidebar-many-\(UUID())")
         let defaultsName = "local.inkdesk.sidebar-tests.\(UUID())"
@@ -63,11 +83,12 @@ final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
     private func render(groups: [NoteGroup], selected: UUID? = nil, expanded: Bool = true,
                         width: CGFloat = 157, canEdit: Bool = true,
+                        zoom: Double = 1,
                         appearance: NSAppearance.Name = .aqua, name: String) throws -> NSSize {
         let navigation = WorkspaceNavigation(groups: groups, selectedGroupID: selected,
                                              groupsExpanded: .constant(expanded), canEditGroups: canEdit,
                                              onSelect: { _ in }, onEdit: { _ in }, onExport: { _ in },
-                                             canExport: { _ in true })
+                                             canExport: { _ in true }, zoom: zoom)
         let content = NSHostingView(rootView: navigation.frame(width: width).padding(10))
         let fittingSize = content.fittingSize
         let view = NSHostingView(rootView: navigation.padding(10)

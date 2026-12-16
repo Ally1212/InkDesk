@@ -10,13 +10,15 @@ struct WorkspaceNavigation: View {
     let onEdit: (NoteGroup?) -> Void
     let onExport: (NoteGroup) -> Void
     let canExport: (NoteGroup) -> Bool
+    var zoom: Double = 1
 
+    private var scale: WorkspaceScale { WorkspaceScale(zoom: zoom) }
     private var customGroups: [NoteGroup] { groups.filter { $0.id != InspirationTimeline.groupID } }
     private var selectionColor: Color { colorScheme == .dark ? .mint : .inkAccent }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: scale.points(20)) {
+            VStack(spacing: scale.points(2)) {
                 navigationButton("全部文档", icon: "doc.text", selected: selectedGroupID == nil) {
                     onSelect(nil)
                 }
@@ -32,26 +34,26 @@ struct WorkspaceNavigation: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: scale.points(4)) {
+                HStack(spacing: scale.points(4)) {
                     Button { groupsExpanded.toggle() } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: scale.points(6)) {
                             Image(systemName: groupsExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .frame(width: 10)
-                            Text("分组").font(.caption)
+                                .font(.system(size: max(9, scale.points(9)), weight: .semibold))
+                                .frame(width: scale.points(10))
+                            Text("分组").font(.system(size: scale.points(11)))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(.secondary)
-                        .frame(minHeight: 28)
+                        .frame(minHeight: scale.controlSize)
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel(groupsExpanded ? "收起分组" : "展开分组")
                     .accessibilityIdentifier("toggle-groups")
                     Button { onEdit(nil) } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 12))
-                            .frame(width: 28, height: 28)
+                            .font(.system(size: scale.points(12)))
+                            .frame(width: scale.controlSize, height: scale.controlSize)
                             .contentShape(Rectangle())
                     }
                     .foregroundStyle(.secondary)
@@ -60,18 +62,18 @@ struct WorkspaceNavigation: View {
                     .help("新建分组")
                     .disabled(!canEditGroups)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 2)
+                .padding(.leading, scale.points(8))
+                .padding(.trailing, scale.points(2))
                 .buttonStyle(.plain)
                 if groupsExpanded {
                     if customGroups.isEmpty {
                         Text(canEditGroups ? "用 + 创建分组" : "暂无分组")
-                            .font(.caption)
+                            .font(.system(size: scale.points(11)))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, scale.points(10))
+                            .padding(.vertical, scale.points(6))
                     } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: scale.points(2)) {
                             ForEach(customGroups) { item in
                                 navigationButton(item.name, icon: "folder", selected: selectedGroupID == item.id) {
                                     onSelect(item.id)
@@ -95,20 +97,20 @@ struct WorkspaceNavigation: View {
     private func navigationButton(_ title: String, icon: String, selected: Bool,
                                   action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: scale.points(8)) {
                 Image(systemName: icon)
-                    .font(.system(size: 13))
-                    .frame(width: 16)
+                    .font(.system(size: scale.points(13)))
+                    .frame(width: scale.points(16))
                     .foregroundStyle(selected ? selectionColor : Color.secondary)
                 Text(title)
-                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .font(.system(size: scale.points(13), weight: selected ? .medium : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: scale.rowHeight, alignment: .leading)
+            .padding(.horizontal, scale.points(10))
             .foregroundStyle(selected ? selectionColor : Color.primary)
-            .background(selected ? selectionColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(selected ? selectionColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: scale.points(6)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
