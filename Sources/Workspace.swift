@@ -25,12 +25,16 @@ struct Workspace: View {
     @State private var archiveExportName = ""
     @State private var exportedArchiveURL: URL?
     @State private var fileError: String?
+    @State private var noteToDelete: Note?
+    @State private var deletionMessage: String?
+    @FocusState private var titleFocused: Bool
 
     private var zoom: Double { EditorZoom.clamped(editorZoom) }
     private var workspaceScale: WorkspaceScale { WorkspaceScale(zoom: workspaceZoom) }
     private var viewingInspiration: Bool { groupID == InspirationTimeline.groupID }
     private var canCreateNote: Bool { !library.isReadOnly && !viewingInspiration }
     private var canEditNote: Bool { !library.isReadOnly && note?.isInspiration != true }
+    private var canEditContent: Bool { !library.isReadOnly }
     private var group: NoteGroup? { library.data.groups.first { $0.id == groupID } }
     private var note: Note? { library.data.notes.first { $0.id == noteID } }
     private var visibleNotes: [Note] { library.notes(in: groupID, matching: search) }
@@ -41,7 +45,7 @@ struct Workspace: View {
         return ChatContext.make(scope: scope, note: note, selection: selection, group: scopedGroup, notes: notes)
     }
 
-    var body: some View {
+    private var workspaceContent: some View {
         VStack(spacing: 0) {
             if let issue = library.storageError {
                 HStack {
@@ -68,6 +72,10 @@ struct Workspace: View {
             }
         }
         .tint(.inkAccent)
+    }
+
+    private var workspaceWithFileActions: some View {
+        workspaceContent
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 WorkspaceZoomMenu(zoom: $workspaceZoom)
@@ -124,6 +132,22 @@ struct Workspace: View {
             Button("好") { fileError = nil }
         } message: {
             Text(fileError ?? "")
+        }
+    }
+
+    var body: some View {
+        workspaceWithFileActions
+        .alert("删除这篇文档？", isPresented: Binding(
+            get: { noteToDelete != nil },
+            set: { if !$0 { noteToDelete = nil } }
+        ), presenting: noteToDelete) { item in
+            Button("取消", role: .cancel) { noteToDelete = nil }
+            Button("移到废纸篓", role: .destructive) { delete(item) }
+                .accessibilityIdentifier("confirm-delete-note")
+        } message: { item in
+            Text(item.isInspiration
+                 ? "「\(item.displayTitle)」整篇灵感文档将移到废纸篓，可从 Finder 恢复 Markdown。只删除某条灵感时，请在正文中选中对应的时间和内容后删除。"
+                 : "「\(item.displayTitle)」的 Markdown 文件将移到废纸篓，可从 Finder 恢复。其他文档不受影响。")
         }
         .onChange(of: context) { _, value in
             if showChat { chat.updateContext(value) }
@@ -302,7 +326,15 @@ struct Workspace: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("document-\(item.id)")
                         .accessibilityAddTraits(noteID == item.id ? .isSelected : [])
+                        .contextMenu {
+                            Button("编辑文档") { edit(item) }
+                                .disabled(!canEditContent)
+                            Divider()
+                            Button("删除文档…", role: .destructive) { noteToDelete = item }
+                                .disabled(library.isReadOnly)
+                        }
                     }
                 }
                 .padding(workspaceScale.points(8))
@@ -318,19 +350,32 @@ struct Workspace: View {
         if let note {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Menu {
-                        Button("未分组") { move(note.id, to: nil) }
-                        ForEach(library.data.groups.filter { $0.id != InspirationTimeline.groupID }) { destination in
-                            Button(destination.name) { move(note.id, to: destination.id) }
+                    if note.isInspiration {
+                        Label(InspirationTimeline.groupName, systemImage: "sparkle")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Menu {
+                            Button("未分组") { move(note.id, to: nil) }
+                            ForEach(library.data.groups.filter { $0.id != InspirationTimeline.groupID }) { destination in
+                                Button(destination.name) { move(note.id, to: destination.id) }
+                            }
+                        } label: {
+                            Label(library.data.groups.first { $0.id == note.groupID }?.name ?? "未分组", systemImage: "folder")
                         }
-                    } label: {
-                        Label(library.data.groups.first { $0.id == note.groupID }?.name ?? "未分组", systemImage: "folder")
+                        .accessibilityLabel("移动文档")
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(!canEditNote)
                     }
-                    .accessibilityLabel("移动文档")
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .disabled(!canEditNote)
                     Spacer()
+                    Button { edit(note) } label: {
+                        Label("编辑", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("编辑文档")
+                    .accessibilityIdentifier("edit-note")
+                    .help("编辑标题，或点击正文直接修改；内容自动保存")
+                    .disabled(!canEditContent)
                     Button {
                         markdownExport = MarkdownFile(text: note.body)
                         markdownExportName = MarkdownFile.exportName(from: note.displayTitle)
@@ -343,6 +388,14 @@ struct Workspace: View {
                     .accessibilityLabel("导出 Markdown")
                     .accessibilityIdentifier("export-markdown")
                     .help("导出 Markdown")
+                    Button(role: .destructive) { noteToDelete = note } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("删除文档")
+                    .accessibilityIdentifier("delete-note")
+                    .help("删除文档（移到废纸篓）")
+                    .disabled(library.isReadOnly)
                 }
                 .font(.caption)
                 .padding(.horizontal, 24)
@@ -356,13 +409,14 @@ struct Workspace: View {
                 .textFieldStyle(.plain)
                 .accessibilityLabel("文档标题")
                 .accessibilityIdentifier("note-title")
-                .disabled(!canEditNote)
+                .focused($titleFocused)
+                .disabled(!canEditContent)
                 .padding(.horizontal, 26)
                 .padding(.top, 28)
                 .padding(.bottom, 7)
                 WysiwygEditor(
                     text: note.body,
-                    editable: canEditNote,
+                    editable: canEditContent,
                     zoom: zoom,
                     onChange: { value in
                         library.updateNote(note.id) { $0.body = value }
@@ -376,7 +430,9 @@ struct Workspace: View {
                 .id(note.id)
                 Divider()
                 HStack {
-                    Text("Markdown")
+                    Text(deletionMessage ?? (library.isReadOnly ? "Markdown · 只读"
+                                              : library.storageError == nil ? "Markdown · 自动保存" : "Markdown · 未保存"))
+                        .lineLimit(1)
                     Spacer()
                     zoomControls
                     Divider().frame(height: 12)
@@ -404,6 +460,7 @@ struct Workspace: View {
                         .disabled(!canCreateNote)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.inkPaper)
         }
     }
@@ -486,7 +543,31 @@ struct Workspace: View {
     }
 
     private func showNote(_ id: UUID?) {
+        titleFocused = false
+        deletionMessage = nil
         noteID = id
+    }
+
+    private func edit(_ item: Note) {
+        guard canEditContent else { return }
+        showNote(item.id)
+        titleFocused = true
+    }
+
+    private func delete(_ item: Note) {
+        noteToDelete = nil
+        let previousNotes = visibleNotes
+        let previousIndex = previousNotes.firstIndex { $0.id == item.id } ?? 0
+        do {
+            try library.deleteNote(item.id)
+            if noteID == item.id {
+                let remaining = visibleNotes
+                showNote(remaining.isEmpty ? nil : remaining[min(previousIndex, remaining.count - 1)].id)
+            }
+            deletionMessage = "已移到废纸篓"
+        } catch {
+            fileError = error.localizedDescription
+        }
     }
 
     private func create(_ template: NoteTemplate) {

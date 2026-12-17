@@ -75,6 +75,7 @@ struct MarkdownLibraryIndex: Codable {
 
 enum MarkdownLibraryError: LocalizedError {
     case unsupportedIndex, invalidIndex, indexChanged, symbolicLink, changedOutsideApp(String)
+    case readOnly, deletionFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -83,6 +84,8 @@ enum MarkdownLibraryError: LocalizedError {
         case .indexChanged: return "笔记库索引已在磁盘上变动。请先保留当前未保存的内容。"
         case .symbolicLink: return "Markdown 或灵感子目录不能是符号链接。"
         case .changedOutsideApp(let title): return "「\(title)」的 Markdown 文件已在磁盘上变动。请先保留两份内容。"
+        case .readOnly: return "当前笔记库无法写入，不能删除文档。"
+        case .deletionFailed(let message): return message
         }
     }
 }

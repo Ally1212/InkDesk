@@ -58,17 +58,34 @@ struct InspirationTimeline {
     }
 
     private static func headings(in body: String) -> [(time: String, start: String.Index)] {
-        body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).compactMap { line in
-            guard line.hasPrefix("### ") else { return nil }
+        var result: [(time: String, start: String.Index)] = []
+        var fence: (marker: Character, length: Int)?
+        for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let indentation = line.prefix { $0 == " " }.count
+            let content = line.dropFirst(indentation)
+            if indentation <= 3, let marker = content.first, marker == "`" || marker == "~" {
+                let length = content.prefix { $0 == marker }.count
+                let suffix = content.dropFirst(length)
+                if let current = fence {
+                    if marker == current.marker, length >= current.length,
+                       suffix.allSatisfy({ $0 == " " || $0 == "\t" }) {
+                        fence = nil
+                    }
+                } else if length >= 3, marker != "`" || !suffix.contains("`") {
+                    fence = (marker, length)
+                }
+            }
+            guard fence == nil, line.hasPrefix("### ") else { continue }
             let time = String(line.dropFirst(4))
             let bytes = Array(time.utf8)
             guard bytes.count == 8, bytes[2] == 58, bytes[5] == 58,
                   bytes.enumerated().allSatisfy({ [2, 5].contains($0.offset) || (48...57).contains($0.element) }),
                   let hours = Int(time.prefix(2)), hours < 24,
                   let minutes = Int(time.dropFirst(3).prefix(2)), minutes < 60,
-                  let seconds = Int(time.suffix(2)), seconds < 60 else { return nil }
-            return (time, line.startIndex)
+                  let seconds = Int(time.suffix(2)), seconds < 60 else { continue }
+            result.append((time, line.startIndex))
         }
+        return result
     }
 
     private static func separated(_ text: String) -> String {

@@ -15,9 +15,10 @@
 ```sh
 xcodegen generate
 xcodebuild -project InkDesk.xcodeproj -scheme InkDesk -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath DerivedData build
-open 'DerivedData/Build/Products/Release/文页.app'
+  -destination 'platform=macOS' -derivedDataPath build/Xcode.noindex build
 ```
+
+将 `build/Xcode.noindex/Build/Products/Release/文页.app` 复制到「应用程序」，以后从「应用程序」打开。构建和测试产物放在 `build/Xcode.noindex`，避免 Spotlight 搜出多个同名入口。
 
 ## 使用
 
@@ -27,6 +28,8 @@ open 'DerivedData/Build/Products/Release/文页.app'
 2. 按 `⌘N` 用默认模板新建，或从文档列表的加号菜单任选模板。
 3. 在侧栏底部「更多（…）→ 管理模板」新增自定义模板。标题和正文中的 `{{date}}` 会换成创建日期。
 4. 从文档列表加号菜单或「更多（…）」选择「今日日记」，直接打开当天日记。第二次打开会回到同一篇文档。
+
+文档列表右键选择「编辑文档」，或点正文页右上角「编辑」，即可定位标题；正文始终可直接点击修改，自动保存。列表右键「删除文档…」或正文页右上角废纸篓按钮可删除整篇文档，确认后将对应的 Markdown 移到系统废纸篓，不影响其他文档。可从废纸篓找回 `.md`，再用「导入 Markdown」作为普通文档重新加入笔记库；这不会自动恢复原来的索引身份。删除遇到外部修改或写入失败时保留原文并提示错误。
 
 侧栏只常驻「全部文档」「灵感」和分组列表，点击「分组」可折叠或展开，并记住选择。底部「导出」一键打包全部文档；导入、日记、模板管理和打开笔记文件夹统一放在「更多（…）」中。
 
@@ -54,7 +57,7 @@ open 'DerivedData/Build/Products/Release/文页.app'
 > 下午补充的想法。
 ```
 
-如果此前试用过按条数分卷的版本，旧分卷及其内容会原样保留，不再追加新记录；新的记录全部按天保存。灵感归档在文页内只读，避免直接编辑破坏自动时间线；需要改写时可导出 Markdown 后另行编辑。
+如果此前试用过按条数分卷的版本，旧分卷及其内容会原样保留，不再追加新记录；新的记录全部按天保存。灵感文档也可以直接编辑标题和正文，自动保存；删除单条灵感时，在正文中选中对应的时间标题和内容后删除。日期身份和文件路径保持不变，不会因改标题而另建一份，也不能移出「灵感」。保留 `### HH:mm:ss` 时间标题，下次记录时仍会按时间排序，并保留修改后的内容；代码块中的时间标题不会参与排序。删除整篇当天文档后，再次记灵感会新建当天的文档，不会带回已删除的记录。
 
 顶部几何、轮廓和展开交互适配自 MIT 开源项目 [Today Dump](https://github.com/qizong007/today-dump)，只融合灵感速记，不引入 Big 3、Todo、任务提醒或任务状态指示。来源版本、修改说明和许可见 [Today Dump 声明](Sources/ThirdParty/TodayDump/NOTICE.md)。应用遵循系统「减少动态效果」设置。
 
@@ -90,7 +93,7 @@ open 'DerivedData/Build/Products/Release/文页.app'
 
 ```sh
 xcodebuild -project InkDesk.xcodeproj -scheme InkDesk \
-  -destination 'platform=macOS' -derivedDataPath DerivedData test
+  -destination 'platform=macOS' -derivedDataPath build/Xcode.noindex test
 ```
 
 仅运行不操作桌面键鼠的单元测试时，在同一命令中追加 `-only-testing:InkDeskTests`。测试覆盖按日文件、午夜切换、时间排序、同日超过 1,000 条、导出解压、写入冲突和顶部几何，并附带离屏渲染截图。

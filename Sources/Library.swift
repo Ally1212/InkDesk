@@ -233,13 +233,61 @@ final class Library {
     }
 
     func updateNote(_ id: UUID, change: (inout Note) -> Void) {
-        guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }),
-              !data.notes[index].isInspiration else { return }
+        guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }) else { return }
         let oldBody = data.notes[index].body
-        change(&data.notes[index])
+        var updated = data.notes[index]
+        change(&updated)
+        if data.notes[index].isInspiration {
+            data.notes[index].title = updated.title
+            data.notes[index].body = updated.body
+        } else {
+            data.notes[index] = updated
+        }
         if !data.notes[index].body.utf8.elementsEqual(oldBody.utf8) { dirtyBodies.insert(id) }
         data.notes[index].modified = .now
         persist()
+    }
+
+    @discardableResult
+    func deleteNote(_ id: UUID, fileManager: FileManager = .default) throws -> URL? {
+        guard !isReadOnly else { throw MarkdownLibraryError.readOnly }
+        guard let note = data.notes.first(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        if !dirtyBodies.isEmpty || storageError != nil {
+            persist()
+            if let storageError { throw MarkdownLibraryError.deletionFailed(storageError) }
+        }
+        try validateStorage()
+        let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
+        let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+        guard values.isSymbolicLink != true, values.isRegularFile == true,
+              let expected = savedBodies[id], try Data(contentsOf: file) == Data(expected.utf8) else {
+            throw MarkdownLibraryError.changedOutsideApp(note.displayTitle)
+        }
+        var snapshot = data
+        snapshot.notes.removeAll { $0.id == id }
+        let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(snapshot))
+        var trashedURL: NSURL?
+        try fileManager.trashItem(at: file, resultingItemURL: &trashedURL)
+        do {
+            try validateStorage()
+            try encoded.write(to: location, options: .atomic)
+        } catch {
+            let deletionError = error
+            do {
+                guard let trashedURL else { throw CocoaError(.fileNoSuchFile) }
+                try fileManager.moveItem(at: trashedURL as URL, to: file)
+            } catch {
+                let recovery = trashedURL?.path ?? note.displayTitle
+                storageError = "删除未完成，原文保留在废纸篓：\(recovery)。无法恢复原路径：\(error.localizedDescription)"
+                throw MarkdownLibraryError.deletionFailed(storageError ?? deletionError.localizedDescription)
+            }
+            throw deletionError
+        }
+        data = snapshot
+        savedIndex = encoded
+        savedBodies.removeValue(forKey: id)
+        dirtyBodies.remove(id)
+        return trashedURL as URL?
     }
 
     @discardableResult

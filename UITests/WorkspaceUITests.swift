@@ -2,6 +2,56 @@ import Foundation
 import XCTest
 
 final class WorkspaceUITests: XCTestCase {
+    func testInspirationCanBeEditedAndDeletionCanBeCancelledOrConfirmed() throws {
+        continueAfterFailure = false
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-edit-delete-ui-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = XCUIApplication()
+        app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
+        app.launch()
+        defer { app.terminate() }
+        let island = app.buttons["inspiration-island"]
+        XCTAssertTrue(island.waitForExistence(timeout: 10))
+        island.click()
+        let input = app.textViews["inspiration-draft"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.typeText("Original inspiration")
+        input.typeKey(.return, modifierFlags: [])
+        app.buttons["inspiration-group"].click()
+        let editor = app.webViews.firstMatch
+        XCTAssertTrue(editor.staticTexts["Original inspiration"].waitForExistence(timeout: 10))
+        app.buttons["edit-note"].click()
+        let title = app.textFields["note-title"]
+        XCTAssertTrue(title.isEnabled)
+        title.typeKey("a", modifierFlags: .command)
+        title.typeText("Edited inspiration")
+        let body = editor.textViews.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.click()
+        body.typeKey("a", modifierFlags: .command)
+        body.typeText("Edited in the document page")
+        app.terminate()
+        app.launch()
+        app.buttons["inspiration-group"].click()
+        XCTAssertTrue(editor.staticTexts["Edited in the document page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(title.value as? String, "Edited inspiration")
+
+        app.buttons["delete-note"].click()
+        let cancel = app.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.click()
+        XCTAssertTrue(editor.staticTexts["Edited in the document page"].exists)
+        app.buttons["delete-note"].click()
+        let confirm = app.buttons["移到废纸篓"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(app.staticTexts["还没有灵感"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        app.buttons["inspiration-group"].click()
+        XCTAssertTrue(app.staticTexts["还没有灵感"].waitForExistence(timeout: 10))
+    }
+
     func testWorkspaceZoomIsIndependentAndSurvivesRelaunch() throws {
         continueAfterFailure = false
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-workspace-zoom-ui-\(UUID())")
