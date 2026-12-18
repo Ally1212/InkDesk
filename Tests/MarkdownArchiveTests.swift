@@ -46,6 +46,9 @@ final class MarkdownArchiveTests: XCTestCase {
             Note(groupID: first.id, title: "Same.MD", body: "first"),
             Note(groupID: first.id, title: "same.md", body: "second"),
             Note(groupID: first.id, title: "Same (2)", body: "third"),
+            Note(groupID: first.id, title: "Same (3)", body: "reserved suffix"),
+            Note(groupID: first.id, title: "Same", body: "skips reserved suffix"),
+            Note(groupID: first.id, title: "Same", body: "continues numbering"),
             Note(groupID: first.id, title: "Café", body: "composed"),
             Note(groupID: first.id, title: "Cafe\u{0301}", body: "decomposed"),
             Note(groupID: second.id, title: "Same", body: "other group"),
@@ -61,6 +64,8 @@ final class MarkdownArchiveTests: XCTestCase {
         XCTAssertEqual(Set(bodies), Set(snapshot.notes.map(\.body)))
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("项目／计划/Same.md"), encoding: .utf8), "first")
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("项目／计划/same (2).md"), encoding: .utf8), "second")
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("项目／计划/Same (4).md"), encoding: .utf8), "skips reserved suffix")
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("项目／计划/Same (5).md"), encoding: .utf8), "continues numbering")
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("项目／计划 (2)/Same.md"), encoding: .utf8), "other group")
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("未分组/Same.md"), encoding: .utf8), "named group")
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("未分组 (2)/Same.md"), encoding: .utf8), "ungrouped")

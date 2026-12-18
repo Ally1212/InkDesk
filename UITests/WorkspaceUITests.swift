@@ -246,6 +246,31 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.radioButtons["编辑"].exists)
     }
 
+    func testClosingChatRestoresDocumentWidth() throws {
+        continueAfterFailure = false
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-chat-width-ui-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = XCUIApplication()
+        app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
+        app.launch()
+        defer { app.terminate() }
+
+        let editor = app.webViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        let fullWidth = editor.frame.width
+        XCTAssertGreaterThan(fullWidth, 400)
+        let toggle = app.buttons["toggle-chat"]
+        let close = app.buttons["close-chat"]
+        for closeFromPanel in [true, false, true] {
+            toggle.click()
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertLessThan(editor.frame.width, fullWidth - 200)
+            (closeFromPanel ? close : toggle).click()
+            XCTAssertFalse(close.exists)
+            XCTAssertEqual(editor.frame.width, fullWidth, accuracy: 2)
+        }
+    }
+
     func testWritesNotesAndChatsWithSelectedText() throws {
         continueAfterFailure = false
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-ui-\(UUID())")

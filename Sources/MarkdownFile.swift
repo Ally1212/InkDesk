@@ -14,9 +14,17 @@ struct MarkdownFile: FileDocument {
     }
 
     init(data: Data) throws {
-        let text = String(decoding: data, as: UTF8.self)
-        guard text.utf8.elementsEqual(data) else { throw MarkdownFileError.invalidEncoding }
-        self.text = text
+        if #available(macOS 15.0, *) {
+            guard let text = String(validating: data, as: UTF8.self) else {
+                throw MarkdownFileError.invalidEncoding
+            }
+            self.text = text
+        } else {
+            // The compatible initializer must round-trip the bytes, including a possible BOM.
+            let text = String(decoding: data, as: UTF8.self)
+            guard text.utf8.elementsEqual(data) else { throw MarkdownFileError.invalidEncoding }
+            self.text = text
+        }
     }
 
     init(configuration: ReadConfiguration) throws {

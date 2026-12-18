@@ -1,8 +1,31 @@
-import { Crepe, CrepeFeature } from '@milkdown/crepe'
+import { languages } from '@codemirror/language-data'
+import { oneDark } from '@codemirror/theme-one-dark'
+import { CrepeBuilder } from '@milkdown/crepe/builder'
+import { blockEdit } from '@milkdown/crepe/feature/block-edit'
+import { codeMirror } from '@milkdown/crepe/feature/code-mirror'
+import { cursor } from '@milkdown/crepe/feature/cursor'
+import { imageBlock } from '@milkdown/crepe/feature/image-block'
+import { latex } from '@milkdown/crepe/feature/latex'
+import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
+import { listItem } from '@milkdown/crepe/feature/list-item'
+import { placeholder } from '@milkdown/crepe/feature/placeholder'
+import { table } from '@milkdown/crepe/feature/table'
+import { toolbar } from '@milkdown/crepe/feature/toolbar'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { listenerConfigCtx } from '@milkdown/kit/plugin/listener'
 import { TextSelection } from '@milkdown/kit/prose/state'
-import '@milkdown/crepe/theme/common/style.css'
+import '@milkdown/crepe/theme/common/prosemirror.css'
+import '@milkdown/crepe/theme/common/reset.css'
+import '@milkdown/crepe/theme/common/block-edit.css'
+import '@milkdown/crepe/theme/common/code-mirror.css'
+import '@milkdown/crepe/theme/common/cursor.css'
+import '@milkdown/crepe/theme/common/image-block.css'
+import '@milkdown/crepe/theme/common/link-tooltip.css'
+import '@milkdown/crepe/theme/common/list-item.css'
+import '@milkdown/crepe/theme/common/placeholder.css'
+import '@milkdown/crepe/theme/common/toolbar.css'
+import '@milkdown/crepe/theme/common/table.css'
+import '@milkdown/crepe/theme/common/latex.css'
 import '@milkdown/crepe/theme/classic.css'
 import './editor.css'
 
@@ -68,7 +91,7 @@ let pendingReadonly = bootstrap.editable === false
 let crepe = null
 
 const featureConfigs = {
-  [CrepeFeature.BlockEdit]: {
+  blockEdit: {
     textGroup: {
       label: '文本',
       text: { label: '正文' },
@@ -95,18 +118,20 @@ const featureConfigs = {
       math: { label: '公式' },
     },
   },
-  [CrepeFeature.CodeMirror]: {
+  codeMirror: {
+    languages: [...languages],
+    theme: oneDark,
     searchPlaceholder: '搜索语言',
     noResultText: '没有匹配的语言',
     copyText: '复制',
     previewLabel: '预览',
     previewToggleText: (previewOnly) => (previewOnly ? '编辑代码' : '预览'),
   },
-  [CrepeFeature.LinkTooltip]: {
+  linkTooltip: {
     inputPlaceholder: '粘贴链接…',
     onCopyLink: (link) => post({ type: 'copy', text: link }),
   },
-  [CrepeFeature.ImageBlock]: {
+  imageBlock: {
     inlineUploadButton: '上传图片',
     inlineUploadPlaceholderText: '或粘贴图片链接',
     blockUploadButton: '上传图片',
@@ -115,11 +140,11 @@ const featureConfigs = {
     blockUploadPlaceholderText: '或粘贴图片链接',
     onUpload: imageAsDataURL,
   },
-  [CrepeFeature.Placeholder]: {
+  placeholder: {
     text: '开始写作…',
     mode: 'doc',
   },
-  [CrepeFeature.Toolbar]: {
+  toolbar: {
     boldLabel: '加粗',
     italicLabel: '斜体',
     strikethroughLabel: '删除线',
@@ -180,16 +205,22 @@ window.wenye = {
 
 async function startEditor() {
   try {
-    crepe = new Crepe({
+    crepe = new CrepeBuilder({
       root: document.getElementById('editor'),
       defaultValue: format.body,
       preserveSource: true,
-      features: {
-        [CrepeFeature.AI]: false,
-        [CrepeFeature.TopBar]: false,
-      },
-      featureConfigs,
     })
+    // Keep Crepe's active feature order and CodeMirror defaults.
+    cursor(crepe.editor)
+    listItem(crepe.editor)
+    linkTooltip(crepe.editor, featureConfigs.linkTooltip)
+    imageBlock(crepe.editor, featureConfigs.imageBlock)
+    blockEdit(crepe.editor, featureConfigs.blockEdit)
+    placeholder(crepe.editor, featureConfigs.placeholder)
+    toolbar(crepe.editor, featureConfigs.toolbar)
+    codeMirror(crepe.editor, featureConfigs.codeMirror)
+    table(crepe.editor)
+    latex(crepe.editor)
 
     crepe.editor.config((ctx) => ctx.set(listenerConfigCtx, { debounce: 0 }))
     crepe.on((listener) => {

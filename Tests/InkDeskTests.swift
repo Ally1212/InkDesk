@@ -61,6 +61,28 @@ final class InkDeskTests: XCTestCase {
     }
 
     @MainActor
+    func testCachedNotesReflectEditsMovesAndActiveQuery() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-list-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library(location: folder.appending(path: MarkdownLibraryIndex.fileName))
+        let group = try XCTUnwrap(library.data.groups.first?.id)
+        let older = try XCTUnwrap(library.importMarkdown(MarkdownFile(text: "café"), title: "旧文档", group: group))
+        let newer = try XCTUnwrap(library.importMarkdown(MarkdownFile(text: "CAFE"), title: "新文档", group: group))
+        let query = " café "
+        XCTAssertEqual(library.notes(in: group, matching: query).map(\.id), [newer, older])
+        XCTAssertEqual(library.notes(in: group, matching: query).map(\.id), [newer, older])
+
+        library.updateNote(older) { $0.title = "已编辑" }
+        XCTAssertEqual(library.notes(in: group, matching: query).map(\.id), [older, newer])
+        library.updateNote(older) { $0.groupID = nil }
+        XCTAssertEqual(library.notes(in: group, matching: query).map(\.id), [newer])
+        XCTAssertEqual(library.notes(in: nil, matching: query).map(\.id), [older, newer])
+        library.updateNote(newer) { $0.body = "不同正文" }
+        XCTAssertEqual(library.notes(in: nil, matching: query).map(\.id), [older])
+        XCTAssertNil(library.storageError)
+    }
+
+    @MainActor
     func testRenamesOnlyTheUneditedWelcomeNote() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-starter-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -210,6 +232,12 @@ final class InkDeskTests: XCTestCase {
         XCTAssertEqual(whole.content, "# \(note.title)\n\n\(note.body)")
         let scopedGroup = try XCTUnwrap(ChatContext.make(scope: .group, note: note, selection: "", group: group, notes: [note, outside]))
         XCTAssertEqual(scopedGroup.content, whole.content)
+        let second = Note(groupID: group.id, title: "下一篇", body: "保留分隔线和原正文\r\n")
+        let multiple = try XCTUnwrap(ChatContext.make(scope: .group, note: note, selection: "",
+                                                     group: group, notes: [second, outside, note]))
+        XCTAssertEqual(multiple.label, "甲 · 2 篇")
+        XCTAssertEqual(Data(multiple.content.utf8),
+                       Data("# 下一篇\n\n\(second.body)\n\n---\n\n\(whole.content)".utf8))
     }
 
     func testDiscoversAndExecutesCLIAdapters() async throws {

@@ -49,8 +49,11 @@ final class NoteDeletionTests: XCTestCase {
         let timestamp = Date(timeIntervalSince1970: 1_767_538_798)
         let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
         let id = try library.captureInspiration("原来的内容", at: timestamp, timeZone: zone)
+        XCTAssertEqual(library.notes(in: InspirationTimeline.groupID, matching: "原来的内容").map(\.id), [id])
         let trashed = try XCTUnwrap(library.deleteNote(id))
         defer { try? FileManager.default.removeItem(at: trashed) }
+        XCTAssertTrue(library.notes(in: InspirationTimeline.groupID, matching: "原来的内容").isEmpty)
+        XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
         let reopened = Library(location: location, openExisting: true)
         let newID = try reopened.captureInspiration("重新记录", at: timestamp + 1, timeZone: zone)
 

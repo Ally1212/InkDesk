@@ -115,4 +115,4 @@ xcodebuild -project InkDesk.xcodeproj -scheme InkDesk \
 
 文页的原创代码和文档采用 [MIT 许可证](LICENSE)。保留版权和许可声明即可使用、修改和再分发，也可用于商业项目。
 
-随应用分发的第三方组件各自适用原许可证，见[编辑器依赖声明](Sources/EditorAssets/THIRD_PARTY_NOTICES.txt)、[swift-cmark 许可声明](Sources/ThirdParty/swift-cmark-COPYING.txt)和 [Today Dump 许可声明](Sources/ThirdParty/TodayDump/LICENSE.txt)。
+随应用分发的第三方组件各自适用原许可证，见[编辑器依赖声明](Sources/EditorAssets/THIRD_PARTY_NOTICES.txt)和 [Today Dump 许可声明](Sources/ThirdParty/TodayDump/LICENSE.txt)。

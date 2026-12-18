@@ -39,22 +39,25 @@ struct MarkdownArchive: FileDocument {
         let documents = work.appendingPathComponent("Markdown", isDirectory: true)
         try manager.createDirectory(at: documents, withIntermediateDirectories: false)
 
-        var usedFolders = Set<String>()
+        var usedFolders = ArchiveNames()
         var folders: [UUID: String] = [:]
         let groupIDs = Set(notes.compactMap(\.groupID))
         for group in snapshot.groups where groupIDs.contains(group.id) {
-            folders[group.id] = uniqueName(component(group.name, fallback: "未命名分组"), used: &usedFolders)
+            folders[group.id] = usedFolders.reserve(component(group.name, fallback: "未命名分组"))
         }
-        let ungroupedFolder = uniqueName("未分组", used: &usedFolders)
-        var usedFiles: [String: Set<String>] = [:]
+        let ungroupedFolder = usedFolders.reserve("未分组")
+        var usedFiles: [String: ArchiveNames] = [:]
+        var createdFolders = Set<String>()
         for note in notes {
             try Task.checkCancellation()
             let folderName = note.groupID.flatMap { folders[$0] } ?? ungroupedFolder
-            let folder = documents.appendingPathComponent(folderName, isDirectory: true)
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let folder = documents.appending(path: folderName, directoryHint: .isDirectory)
+            if createdFolders.insert(folderName).inserted {
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
             let baseName = component(MarkdownFile.exportName(from: note.displayTitle), fallback: "未命名文档")
-            let name = uniqueName(baseName, used: &usedFiles[folderName, default: []])
-            let file = folder.appendingPathComponent(name).appendingPathExtension("md")
+            let name = usedFiles[folderName, default: ArchiveNames()].reserve(baseName)
+            let file = folder.appending(path: name + ".md", directoryHint: .notDirectory)
             try MarkdownFile(text: note.body).data.write(to: file)
         }
 
@@ -97,14 +100,26 @@ struct MarkdownArchive: FileDocument {
         return name.isEmpty ? fallback : name
     }
 
-    private static func uniqueName(_ base: String, used: inout Set<String>) -> String {
-        var name = base
-        var suffix = 2
-        while !used.insert(name.precomposedStringWithCanonicalMapping.lowercased()).inserted {
-            name = "\(base) (\(suffix))"
-            suffix += 1
+    private struct ArchiveNames {
+        private var used = Set<String>()
+        private var nextSuffix: [String: Int] = [:]
+
+        mutating func reserve(_ base: String) -> String {
+            if used.insert(Self.key(base)).inserted { return base }
+            var suffix = nextSuffix[base, default: 2]
+            while true {
+                let name = "\(base) (\(suffix))"
+                suffix += 1
+                if used.insert(Self.key(name)).inserted {
+                    nextSuffix[base] = suffix
+                    return name
+                }
+            }
         }
-        return name
+
+        private static func key(_ name: String) -> String {
+            name.precomposedStringWithCanonicalMapping.lowercased()
+        }
     }
 }
 

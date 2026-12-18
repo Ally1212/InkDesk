@@ -14,8 +14,6 @@ struct Workspace: View {
     @State private var noteID: UUID?
     @State private var search = ""
     @State private var showChat = false
-    @State private var editorReservesChatSpace = false
-    @State private var chatTransition = 0
     @State private var selection = ""
     @State private var scope = NoteScope.document
     @State private var activeSheet: WorkspaceSheet?
@@ -56,7 +54,7 @@ struct Workspace: View {
         return ChatContext.make(scope: scope, note: note, selection: selection, group: scopedGroup, notes: notes)
     }
 
-    private var workspaceContent: some View {
+    private func workspaceContent(context: ChatContext?) -> some View {
         VStack(spacing: 0) {
             if let issue = library.storageError {
                 HStack {
@@ -71,24 +69,23 @@ struct Workspace: View {
             HSplitView {
                 sidebar.frame(minWidth: workspaceScale.sidebarMinimumWidth, idealWidth: workspaceScale.sidebarIdealWidth,
                               maxWidth: workspaceScale.sidebarMaximumWidth)
-                editorWorkspace
+                editorWorkspace(context: context)
                     .frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .tint(.inkAccent)
     }
 
-    private var editorWorkspace: some View {
+    private func editorWorkspace(context: ChatContext?) -> some View {
         GeometryReader { geometry in
             let chatWidth = min(380, max(240, (geometry.size.width * 0.37).rounded()))
             editor
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.trailing, editorReservesChatSpace ? chatWidth : 0)
-                .animation(nil, value: showChat)
+                .padding(.trailing, showChat ? chatWidth : 0)
                 .overlay(alignment: .trailing) {
                     ChatPane(chat: chat, scope: $scope, context: context,
                              canAppend: note != nil && canEditContent, isVisible: showChat,
-                             onClose: { setChatVisible(false) }, append: appendReply)
+                             onClose: { showChat = false }, append: appendReply)
                         .frame(width: chatWidth)
                         .overlay(alignment: .leading) {
                             Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1).allowsHitTesting(false)
@@ -97,31 +94,20 @@ struct Workspace: View {
                         .offset(x: showChat || reduceMotion ? 0 : 14)
                         .allowsHitTesting(showChat)
                         .accessibilityHidden(!showChat)
+                        .animation(reduceMotion ? nil : WorkspaceMotion.panel, value: showChat)
                 }
                 .clipped()
         }
     }
 
-    private func setChatVisible(_ visible: Bool) {
-        guard showChat != visible else { return }
-        chatTransition += 1
-        let transition = chatTransition
-        // Resize WebKit once. Only the chat layer moves during the transition.
-        if visible { editorReservesChatSpace = true }
-        withAnimation(reduceMotion ? nil : WorkspaceMotion.panel, completionCriteria: .removed) {
-            showChat = visible
-        } completion: {
-            if transition == chatTransition, !visible { editorReservesChatSpace = false }
-        }
-    }
-
     private var workspaceWithFileActions: some View {
-        workspaceContent
+        let context = context
+        return workspaceContent(context: context)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 8) {
                     Button {
-                        setChatVisible(!showChat)
+                        showChat.toggle()
                     } label: {
                         Label("笔记对话", systemImage: showChat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
@@ -351,7 +337,7 @@ struct Workspace: View {
     private var inspirationExportAction: (() -> Void)? {
         guard !preparingArchive, !exportingArchive,
               let inspiration = library.data.groups.first(where: { $0.id == InspirationTimeline.groupID }),
-              !library.notes(in: inspiration.id).isEmpty else { return nil }
+              library.hasNotes(in: inspiration.id) else { return nil }
         return { exportArchive(group: inspiration) }
     }
 
@@ -421,7 +407,7 @@ struct Workspace: View {
 
     private var documentList: some View {
         let notes = visibleNotes
-        let selected = notes.filter { documentSelection?.ids.contains($0.id) == true }
+        let selected = documentSelection.map { selection in notes.filter { selection.ids.contains($0.id) } } ?? []
         return LazyVStack(spacing: workspaceScale.points(4)) {
             if notes.isEmpty {
                 Text(search.isEmpty ? "此处还没有文档" : "未找到匹配文档")
@@ -675,7 +661,7 @@ struct Workspace: View {
             guard !library.isReadOnly, let group = library.data.groups.first(where: { $0.id == id }) else { return }
             activeSheet = .group(group)
         case .exportGroup(let id):
-            guard let group = library.data.groups.first(where: { $0.id == id }), !library.notes(in: id).isEmpty else { return }
+            guard let group = library.data.groups.first(where: { $0.id == id }), library.hasNotes(in: id) else { return }
             exportArchive(group: group)
         }
     }
@@ -748,7 +734,7 @@ struct Workspace: View {
 
     private func snippet(_ item: Note) -> String {
         if item.isInspiration, let latest = InspirationTimeline.latestPreview(in: item.body) { return latest }
-        let line = item.body.split(whereSeparator: \.isNewline).first ?? ""
+        let line = item.body.drop(while: \.isNewline).prefix { !$0.isNewline }
         let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: "# \t"))
         return clean.isEmpty ? "空白文档" : clean
     }

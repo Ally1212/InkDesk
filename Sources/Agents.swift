@@ -227,27 +227,70 @@ struct ChatContext: Equatable {
     let scope: NoteScope
     let sourceID: UUID
     let label: String
-    let content: String
+    private let payload: Payload
+
+    private enum Payload: Equatable {
+        case text(String)
+        case documents([Document])
+    }
+
+    private struct Document: Equatable {
+        let title: String
+        let body: String
+
+        init(_ note: Note) {
+            title = note.displayTitle
+            body = note.body
+        }
+    }
+
+    var content: String {
+        switch payload {
+        case .text(let text): return text
+        case .documents(let documents):
+            let separator = "\n\n---\n\n"
+            let bytes = documents.reduce(0) { $0 + $1.title.utf8.count + $1.body.utf8.count + 4 }
+            var markdown = ""
+            markdown.reserveCapacity(bytes + (documents.count - 1) * separator.utf8.count)
+            for (index, document) in documents.enumerated() {
+                if index > 0 { markdown.append(separator) }
+                markdown.append("# ")
+                markdown.append(document.title)
+                markdown.append("\n\n")
+                markdown.append(document.body)
+            }
+            return markdown
+        }
+    }
+
+    private init(scope: NoteScope, sourceID: UUID, label: String, payload: Payload) {
+        self.scope = scope
+        self.sourceID = sourceID
+        self.label = label
+        self.payload = payload
+    }
+
+    init(scope: NoteScope, sourceID: UUID, label: String, content: String) {
+        self.init(scope: scope, sourceID: sourceID, label: label, payload: .text(content))
+    }
 
     static func make(scope: NoteScope, note: Note?, selection: String, group: NoteGroup?, notes: [Note]) -> Self? {
         switch scope {
         case .document:
             guard let note else { return nil }
-            return Self(scope: scope, sourceID: note.id, label: note.displayTitle, content: render(note))
+            let document = Document(note)
+            return Self(scope: scope, sourceID: note.id, label: document.title, payload: .documents([document]))
         case .selection:
             guard let note, !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return Self(scope: scope, sourceID: note.id, label: "已选 \(selection.count) 字", content: selection)
         case .group:
             guard let group else { return nil }
-            let groupNotes = notes.filter { $0.groupID == group.id }
-            guard !groupNotes.isEmpty else { return nil }
-            let contents = groupNotes.map(render).joined(separator: "\n\n---\n\n")
-            return Self(scope: scope, sourceID: group.id, label: "\(group.name) · \(groupNotes.count) 篇", content: contents)
+            let documents = notes.lazy.filter { $0.groupID == group.id }.map(Document.init)
+            let payload = Array(documents)
+            guard !payload.isEmpty else { return nil }
+            return Self(scope: scope, sourceID: group.id, label: "\(group.name) · \(payload.count) 篇",
+                        payload: .documents(payload))
         }
-    }
-
-    private static func render(_ note: Note) -> String {
-        "# \(note.displayTitle)\n\n\(note.body)"
     }
 
     func prompt(question: String, history: [ChatMessage]) throws -> String {

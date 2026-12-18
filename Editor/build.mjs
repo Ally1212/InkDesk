@@ -21,6 +21,20 @@ const editor = await build({
   minify: true,
   legalComments: 'inline',
   metafile: true,
+  plugins: [{
+    name: 'katex-woff2',
+    setup(build) {
+      // All supported macOS WebKit versions can load KaTeX's WOFF2 faces.
+      build.onLoad({ filter: /\/katex\/dist\/katex\.min\.css$/ }, ({ path }) => ({
+        contents: readFileSync(path, 'utf8').replace(
+          /(url\([^)]*\.woff2\)\s*format\(["']woff2["']\)),\s*url\([^)]*\.woff\)\s*format\(["']woff["']\),\s*url\([^)]*\.ttf\)\s*format\(["']truetype["']\)/g,
+          '$1',
+        ),
+        loader: 'css',
+        resolveDir: dirname(path),
+      }))
+    },
+  }],
   loader: {
     '.woff2': 'file',
     '.woff': 'file',

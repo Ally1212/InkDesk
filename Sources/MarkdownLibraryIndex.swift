@@ -37,20 +37,27 @@ struct MarkdownLibraryIndex: Codable {
     }
 
     static func file(for id: UUID, nextTo index: URL) -> URL {
-        index.deletingLastPathComponent()
-            .appendingPathComponent(documentsDirectory, isDirectory: true)
-            .appendingPathComponent(id.uuidString.lowercased())
-            .appendingPathExtension("md")
+        file(for: id, in: documents(nextTo: index))
     }
 
     static func file(for note: Note, nextTo index: URL) throws -> URL {
-        guard let day = note.inspirationDay else { return file(for: note.id, nextTo: index) }
+        try file(for: note, in: documents(nextTo: index))
+    }
+
+    private static func documents(nextTo index: URL) -> URL {
+        index.deletingLastPathComponent().appending(path: documentsDirectory, directoryHint: .isDirectory)
+    }
+
+    private static func file(for id: UUID, in documents: URL) -> URL {
+        documents.appending(path: id.uuidString.lowercased() + ".md", directoryHint: .notDirectory)
+    }
+
+    private static func file(for note: Note, in documents: URL) throws -> URL {
+        guard let day = note.inspirationDay else { return file(for: note.id, in: documents) }
         guard InspirationTimeline.isValidDay(day), note.inspirationVolume == nil,
               note.groupID == InspirationTimeline.groupID else { throw MarkdownLibraryError.invalidIndex }
-        return index.deletingLastPathComponent()
-            .appendingPathComponent(documentsDirectory, isDirectory: true)
-            .appendingPathComponent(inspirationsDirectory, isDirectory: true)
-            .appendingPathComponent(day).appendingPathExtension("md")
+        return documents.appending(path: inspirationsDirectory, directoryHint: .isDirectory)
+            .appending(path: day + ".md", directoryHint: .notDirectory)
     }
 
     func load(nextTo index: URL) throws -> LibrarySnapshot {
@@ -58,11 +65,12 @@ struct MarkdownLibraryIndex: Codable {
         guard Set(notes.map(\.id)).count == notes.count else { throw MarkdownLibraryError.invalidIndex }
         let days = notes.compactMap(\.inspirationDay)
         guard Set(days).count == days.count else { throw MarkdownLibraryError.invalidIndex }
+        let documents = Self.documents(nextTo: index)
         let loaded = try notes.map { entry in
             var note = Note(id: entry.id, groupID: entry.groupID, title: entry.title, body: "",
                             modified: entry.modified, diaryDay: entry.diaryDay,
                             inspirationVolume: entry.inspirationVolume, inspirationDay: entry.inspirationDay)
-            let url = try Self.file(for: note, nextTo: index)
+            let url = try Self.file(for: note, in: documents)
             let file = try MarkdownFile.read(from: url)
             note.body = file.text
             note.modified = !note.isInspiration ? entry.modified

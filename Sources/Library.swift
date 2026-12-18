@@ -68,7 +68,9 @@ struct LibrarySnapshot: Codable {
 
 @MainActor @Observable
 final class Library {
-    private(set) var data: LibrarySnapshot
+    private(set) var data: LibrarySnapshot {
+        didSet { noteList = nil }
+    }
     private(set) var storageError: String?
     private(set) var isReadOnly = false
     let location: URL
@@ -76,6 +78,14 @@ final class Library {
     private var savedBodies: [UUID: String] = [:]
     private var savedIndex: Data?
     private let requireExistingFolder: Bool
+    @ObservationIgnored private var noteList: NoteList?
+
+    private struct NoteList {
+        let group: UUID?
+        let ordered: [Note]
+        var search = ""
+        var matches: [Note] = []
+    }
 
     init(location: URL, migrating legacyLocation: URL? = nil, openExisting: Bool = false,
          requireExistingFolder: Bool = false) {
@@ -142,19 +152,41 @@ final class Library {
     }
 
     func notes(in group: UUID?, matching query: String = "") -> [Note] {
+        // Track the snapshot even on cache hits so SwiftUI still observes writes.
+        let notes = data.notes
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return data.notes
-            .filter { note in
-                (group.map { note.groupID == $0 } ?? (!note.isInspiration && note.groupID != InspirationTimeline.groupID))
-                    && (search.isEmpty || note.title.localizedStandardContains(search)
-                        || note.body.localizedStandardContains(search))
-            }
-            .sorted {
+        var list: NoteList
+        if let cached = noteList, cached.group == group {
+            list = cached
+        } else {
+            let ordered = notes.filter { Self.includes($0, in: group) }.sorted {
                 if group == InspirationTimeline.groupID, $0.inspirationDay != $1.inspirationDay {
                     return ($0.inspirationDay ?? "") > ($1.inspirationDay ?? "")
                 }
                 return $0.modified > $1.modified
             }
+            list = NoteList(group: group, ordered: ordered)
+            noteList = list
+        }
+        if search.isEmpty { return list.ordered }
+        // Canonically equivalent inputs can differ in Foundation's localized matching.
+        if !list.search.utf8.elementsEqual(search.utf8) {
+            list.search = search
+            list.matches = list.ordered.filter {
+                $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)
+            }
+            noteList = list
+        }
+        return list.matches
+    }
+
+    func hasNotes(in group: UUID?) -> Bool {
+        data.notes.contains { Self.includes($0, in: group) }
+    }
+
+    private static func includes(_ note: Note, in group: UUID?) -> Bool {
+        if let group { return note.groupID == group }
+        return !note.isInspiration && note.groupID != InspirationTimeline.groupID
     }
 
     @discardableResult
@@ -234,17 +266,21 @@ final class Library {
 
     func updateNote(_ id: UUID, change: (inout Note) -> Void) {
         guard !isReadOnly, let index = data.notes.firstIndex(where: { $0.id == id }) else { return }
-        let oldBody = data.notes[index].body
-        var updated = data.notes[index]
+        let previous = data.notes[index]
+        var updated = previous
         change(&updated)
-        if data.notes[index].isInspiration {
-            data.notes[index].title = updated.title
-            data.notes[index].body = updated.body
-        } else {
-            data.notes[index] = updated
+        if previous.isInspiration {
+            let (title, body) = (updated.title, updated.body)
+            updated = previous
+            updated.title = title
+            updated.body = body
         }
-        if !data.notes[index].body.utf8.elementsEqual(oldBody.utf8) { dirtyBodies.insert(id) }
-        data.notes[index].modified = .now
+        if updated.body.utf8.count != previous.body.utf8.count
+            || !updated.body.utf8.elementsEqual(previous.body.utf8) {
+            dirtyBodies.insert(id)
+        }
+        updated.modified = .now
+        data.notes[index] = updated
         persist()
     }
 
@@ -452,8 +488,10 @@ final class Library {
                                                         attributes: [.posixPermissions: 0o700])
             }
             try validateStorage()
-            for note in data.notes where dirtyBodies.contains(note.id) {
-                try writeBody(note)
+            if !dirtyBodies.isEmpty {
+                for note in data.notes where dirtyBodies.contains(note.id) {
+                    try writeBody(note)
+                }
             }
             let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(data))
             try encoded.write(to: location, options: .atomic)
