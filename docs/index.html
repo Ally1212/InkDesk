@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="文页是原生 macOS Markdown 写作应用。直接在排版中写作，随手记录灵感，和本机 Agent 一起整理笔记。">
+  <title>文页 · macOS Markdown 写作应用</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="container header-layout">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" width="36" height="36" alt="">
+        <span>文页</span>
+      </a>
+      <nav aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#questions">常见问题</a>
+        <a class="nav-cta" href="#get">获取文页</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="container hero" aria-labelledby="hero-title">
+      <p class="platform">macOS 原生 Markdown 编辑器</p>
+      <h1 id="hero-title">打开文页，开始写作</h1>
+      <p class="hero-intro">在排版后的文档里直接写 Markdown。把日记、灵感和资料存在自己选的文件夹，需要时用本机 Agent 和笔记对话。</p>
+      <div class="actions">
+        <a class="button primary" href="#get">获取文页</a>
+        <a class="button secondary" href="#features">探索功能</a>
+      </div>
+      <p class="requirement">macOS 14 或更新版本 · MIT 开源</p>
+      <figure class="hero-figure">
+        <img class="app-shot" src="assets/workspace.webp" width="1366" height="848" alt="文页写作窗口，左侧是搜索和文档列表，右侧直接显示排版后的 Markdown 正文">
+      </figure>
+    </section>
+
+    <section class="container features" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">在一个工作区，从记录到整理</h2>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3>在排版中直接编辑</h3>
+          <p>标题、表格、任务列表和代码块即时排版。选中文字可快速调整格式，输入 <kbd>/</kbd> 打开插入菜单，也能把本机图片嵌入 Markdown。</p>
+        </article>
+        <article class="feature-card">
+          <h3>给常写的内容建模板</h3>
+          <p>按分组管理笔记，搜索标题和正文。给分组设置默认模板，或一键打开今日日记，回到当天已有的记录。</p>
+        </article>
+        <article class="feature-card">
+          <h3>按篇或批量整理文档</h3>
+          <p>批量选取、导出或移到废纸篓。全库整理可收紧空白段、合并重复开头标题并规范多余空格。</p>
+        </article>
+      </div>
+
+      <article class="showcase">
+        <div class="showcase-copy">
+          <h3>灵感刚来，就记下来</h3>
+          <p>把鼠标移到屏幕顶部打开灵感岛，写完按回车归档。当天的灵感汇入同一份 Markdown，按时间排成时间线。</p>
+          <p class="detail">在文页内也可按 <kbd>⇧⌘I</kbd> 打开，按 <kbd>Esc</kbd> 收起草稿。</p>
+        </div>
+        <figure class="island-figure">
+          <img src="assets/inspiration.webp" width="832" height="392" loading="lazy" alt="展开的灵感速记窗口，包含输入框和归档按钮">
+        </figure>
+      </article>
+
+      <article class="showcase agent-showcase">
+        <div class="showcase-copy">
+          <h3>和你选中的内容对话</h3>
+          <p>从本机已安装的 Codex、Claude Code、Hermes Agent 或 Kimi Code 中选择。可使用选中文字、当前文档或整个分组，发送前先预览内容。</p>
+          <p class="detail">用内置或自定义提示词提炼要点、检查表达，也可以将回复追加到文档。</p>
+        </div>
+        <figure>
+          <img class="app-shot" src="assets/agent.webp" width="1366" height="848" loading="lazy" alt="文页右侧的笔记对话面板，显示 Codex、提示词、当前文档范围和发送按钮">
+        </figure>
+      </article>
+    </section>
+
+    <section class="container questions" id="questions" aria-labelledby="questions-title">
+      <h2 id="questions-title">常见问题</h2>
+      <div class="question-list">
+        <details>
+          <summary>笔记在哪里？如何备份？</summary>
+          <p>首次打开时选择本地笔记库，正文会自动保存到该文件夹的 <code>Markdown</code> 子目录。备份或搬迁时复制整个笔记库，包括隐藏的 <code>.wenye-library.json</code>，以保留分组和模板。</p>
+        </details>
+        <details>
+          <summary>已有的 Markdown 可以带进来吗？</summary>
+          <p>按 <kbd>⌘O</kbd> 将 UTF-8 的 <code>.md</code> 或 <code>.markdown</code> 导入为副本。单篇可另存为 Markdown，选中文档、分组或全库也可以导出 Markdown ZIP。</p>
+        </details>
+        <details>
+          <summary>可以调整侧栏和正文的大小吗？</summary>
+          <p>拖动分隔线可以调整侧栏宽度。按 <kbd>⌘,</kbd> 打开设置，可分别调整侧栏和正文的缩放比例。写作时也可用 <kbd>⌘+</kbd>、<kbd>⌘−</kbd> 和 <kbd>⌘0</kbd> 调整或重置正文显示。</p>
+        </details>
+        <details>
+          <summary>使用 Agent 时，内容会发到哪里？</summary>
+          <p>正文保存在本机。发起对话时，选中的笔记内容交给所选 CLI，由该工具按自己的模型、服务地址和登录配置处理。写作、整理和导出可独立使用。</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="container get-section" id="get" aria-labelledby="get-title">
+      <div class="get-panel">
+        <img src="assets/icon.png" width="64" height="64" alt="">
+        <h2 id="get-title">在 Mac 上使用文页</h2>
+        <p>需要 macOS 14 或更新版本。当前提供开源代码，可用 Xcode 和 XcodeGen 构建客户端。</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/Ally1212/InkDesk?tab=readme-ov-file#%E8%BF%90%E8%A1%8C">查看构建步骤</a>
+          <a class="button secondary" href="https://github.com/Ally1212/InkDesk">查看源代码</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-layout">
+      <span>文页 · InkDesk</span>
+      <a href="https://github.com/Ally1212/InkDesk/blob/main/LICENSE">MIT 许可证</a>
+    </div>
+  </footer>
+</body>
+</html>
