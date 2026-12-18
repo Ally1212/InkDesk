@@ -271,8 +271,16 @@ struct ChatMessage: Identifiable, Encodable {
     let id = UUID()
     let role: Role
     let text: String
+    let reply: ChatReply?
 
     enum Role: String, Encodable { case user, assistant }
+    private enum CodingKeys: String, CodingKey { case id, role, text }
+
+    init(role: Role, text: String) {
+        self.role = role
+        self.text = text
+        reply = role == .assistant ? ChatReply(text) : nil
+    }
 }
 
 @MainActor @Observable

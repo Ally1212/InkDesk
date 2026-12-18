@@ -372,14 +372,17 @@ struct ChatPane: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(message.text)
-                .font(.callout)
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(isUser ? 10 : 0)
-                .background(isUser ? Color.inkAccent.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 11))
+            if let reply = message.reply {
+                ChatReplyView(reply: reply)
+            } else {
+                Text(message.text)
+                    .font(.callout)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+                    .background(Color.inkAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+            }
             if !isUser {
                 HStack(spacing: 10) {
                     Button("复制", systemImage: "doc.on.doc") {
