@@ -107,6 +107,24 @@ final class MarkdownArchiveTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["分享"])
     }
 
+    func testArchiveContainsOnlySelectedDocuments() throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("wenye-selection-test-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let group = NoteGroup(name: "写作", templateID: "blank")
+        let notes = [
+            Note(groupID: group.id, title: "甲", body: "第一份\r\n"),
+            Note(groupID: group.id, title: "乙", body: "未选择"),
+            Note(title: "丙", body: "第三份")
+        ]
+        let library = LibrarySnapshot(groups: [group], notes: notes, templates: [])
+        let archive = try MarkdownArchive.create(from: library, selectedIDs: [notes[0].id, notes[2].id])
+        let root = try extract(archive, in: work)
+        XCTAssertEqual(try markdownFiles(in: root).count, 2)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("写作/甲.md")), Data(notes[0].body.utf8))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("未分组/丙.md")), Data(notes[2].body.utf8))
+        XCTAssertThrowsError(try MarkdownArchive.create(from: library, selectedIDs: []))
+    }
+
     func testArchiveRejectsEmptyLibrariesAndEmptyGroups() {
         let group = NoteGroup(name: "空分组", templateID: "blank")
         let empty = LibrarySnapshot(groups: [group], notes: [], templates: [])

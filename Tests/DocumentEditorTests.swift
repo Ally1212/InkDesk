@@ -26,7 +26,7 @@ final class DocumentEditorTests: XCTestCase {
         let library = Library(location: location)
         defaults.set(1.0, forKey: "workspaceZoom")
         defaults.set(1.0, forKey: "editorZoom")
-        let view = NSHostingView(rootView: Workspace(library: library, incomingFiles: .constant([]))
+        let view = NSHostingView(rootView: Workspace(library: library, incomingFiles: .constant([]), groupID: group.id)
             .defaultAppStorage(defaults))
         view.frame = NSRect(x: 0, y: 0, width: 1000, height: 620)
         view.appearance = NSAppearance(named: .aqua)
@@ -87,6 +87,54 @@ final class DocumentEditorTests: XCTestCase {
         XCTAssertTrue(library.data.notes.isEmpty)
         XCTAssertFalse(window.isVisible)
         try snapshot(view, name: "Empty workspace after deletion")
+    }
+
+    @MainActor
+    func testListMarkersFollowFirstLineAcrossZoomLevels() async throws {
+        let markdown = """
+        - 这是一条会换行的长项目。\(String(repeating: "用于检查换行后的缩进。", count: 12))
+          - 嵌套项目
+        - 第二条
+
+        1. 有序项目
+        2. 第二个序号
+
+        - [ ] 未完成
+        - [x] 已完成
+        """
+        let editor = WysiwygEditor(text: markdown, editable: true, zoom: 1, onChange: { _ in }, onSelection: { _ in })
+        let coordinator = editor.makeCoordinator()
+        let view = coordinator.makeWebView()
+        view.frame.size = CGSize(width: 450, height: 640)
+        defer { WysiwygEditor.dismantleNSView(view, coordinator: coordinator) }
+        try await waitUntil {
+            (try? await view.evaluateJavaScript("document.querySelectorAll('.list-item').length")) as? Int == 7
+        }
+
+        for zoom in [0.75, 1, 1.2, 2] {
+            view.pageZoom = zoom
+            let geometry = try await view.evaluateJavaScript("""
+                Array.from(document.querySelectorAll('.list-item'), item => {
+                  const label = item.querySelector(':scope > .label-wrapper .label');
+                  const paragraph = item.querySelector(':scope > .children > .content-dom > p');
+                  const marker = (label.querySelector('svg') ?? label).getBoundingClientRect();
+                  const body = paragraph.getBoundingClientRect();
+                  const style = getComputedStyle(paragraph);
+                  const firstLineCenter = body.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+                  return {
+                    offset: marker.top + marker.height / 2 - firstLineCenter,
+                    gap: body.left - marker.right,
+                    kind: ['bullet', 'ordered', 'checked', 'unchecked'].find(kind => label.classList.contains(kind))
+                  };
+                })
+                """)
+            let items = try XCTUnwrap(geometry as? [[String: Any]])
+            XCTAssertEqual(Set(items.compactMap { $0["kind"] as? String }), ["bullet", "ordered", "checked", "unchecked"])
+            for item in items {
+                XCTAssertEqual(try XCTUnwrap(item["offset"] as? Double), 0, accuracy: 1, "zoom \(zoom): \(item)")
+                XCTAssertGreaterThan(try XCTUnwrap(item["gap"] as? Double), 0)
+            }
+        }
     }
 
     @MainActor

@@ -30,6 +30,16 @@ struct InspirationTimeline {
         headings(in: body).count
     }
 
+    static func latestPreview(in body: String) -> String? {
+        guard let heading = headings(in: body).last else { return nil }
+        for line in body[heading.start...].split(whereSeparator: \.isNewline).dropFirst() {
+            guard line.hasPrefix(">") else { continue }
+            let text = line.dropFirst().trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty { return text }
+        }
+        return nil
+    }
+
     func appending(_ text: String, to body: String) -> String {
         let headings = Self.headings(in: body)
         let prefix = headings.first.map { String(body[..<$0.start]) }

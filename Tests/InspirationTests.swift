@@ -33,14 +33,14 @@ final class InspirationTests: XCTestCase {
         }
 
         try pressReturn(modifiers: .shift)
-        XCTAssertTrue(island.isEditing)
+        XCTAssertTrue(island.expanded)
         XCTAssertEqual(input.string, "\n")
 
         input.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
                             replacementRange: input.selectedRange())
         XCTAssertTrue(input.hasMarkedText())
         try pressReturn()
-        XCTAssertTrue(island.isEditing)
+        XCTAssertTrue(island.expanded)
 
         input.unmarkText()
         try pressReturn()
@@ -51,57 +51,79 @@ final class InspirationTests: XCTestCase {
     }
 
     @MainActor
-    func testHoverPreviewsWithoutTakingKeyboardFocusAndLeavesWithoutSaving() async throws {
+    func testHoverOpensTheEditorWithoutEnteringEditingAndLeavingKeepsDraft() async throws {
         let location = temporaryLibrary()
         defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
         let library = Library(location: location)
-        let island = InspirationIsland(hoverDelay: .milliseconds(15))
+        let island = InspirationIsland()
         island.attach(to: library, showsPanel: false)
-
+        island.draft = "留待续写"
         island.pointerEntered(true)
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(220))
         XCTAssertTrue(island.expanded)
         XCTAssertFalse(island.isEditing)
-
         island.pointerEntered(false)
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(250))
         XCTAssertFalse(island.expanded)
         XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
-    }
-
-    @MainActor
-    func testPassingThePointerOverTheIslandDoesNotOpenIt() async throws {
-        let location = temporaryLibrary()
-        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
-        let library = Library(location: location)
-        let island = InspirationIsland(hoverDelay: .milliseconds(15))
-        island.attach(to: library, showsPanel: false)
 
         island.pointerEntered(true)
+        try await Task.sleep(for: .milliseconds(220))
+        island.open()
         island.pointerEntered(false)
-        try await Task.sleep(for: .milliseconds(80))
-
-        XCTAssertFalse(island.expanded)
-        XCTAssertFalse(island.isEditing)
-        XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
-    }
-
-    @MainActor
-    func testPointerExitKeepsAnActiveInputOpenUntilTheWindowLosesFocus() async throws {
-        let location = temporaryLibrary()
-        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
-        let library = Library(location: location)
-        let island = InspirationIsland(hoverDelay: .milliseconds(15))
-        island.attach(to: library, showsPanel: false)
-        island.pointerEntered(true)
-        try await Task.sleep(for: .milliseconds(80))
-        island.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
-        island.draft = "尚在输入的内容"
-
-        island.pointerEntered(false)
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertTrue(island.expanded)
+        try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(island.isEditing)
+        XCTAssertEqual(island.displayedDraft, "留待续写")
+    }
+
+    @MainActor
+    func testEscapeKeepsTheDraftAndSavesItOnlyOnSubmit() throws {
+        let location = temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let island = InspirationIsland()
+        island.attach(to: library, showsPanel: false)
+        island.open()
+        island.draft = "先写半句"
+
+        let panel = InspirationPanel(contentRect: .zero, styleMask: .borderless,
+                                     backing: .buffered, defer: false)
+        panel.onDismiss = { island.dismiss() }
+        panel.onFinish = { XCTFail("Escape should leave the draft pending") }
+        let escape = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+        ))
+        panel.sendEvent(escape)
+        XCTAssertFalse(island.expanded)
+        XCTAssertEqual(island.draft, "先写半句")
+
+        XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
+
+        island.open()
+        XCTAssertEqual(island.displayedDraft, "先写半句")
+        island.draft += "，再补完整"
+        XCTAssertTrue(island.finish())
+        XCTAssertTrue(island.draft.isEmpty)
+        let notes = library.notes(in: InspirationTimeline.groupID)
+        XCTAssertEqual(notes.count, 1)
+        let body = try XCTUnwrap(notes.first).body
+        XCTAssertTrue(body.contains("> 先写半句，再补完整"))
+        XCTAssertEqual(InspirationTimeline.latestPreview(in: body), "先写半句，再补完整")
+    }
+
+    @MainActor
+    func testRepeatedOpeningKeepsTheDraftUntilTheWindowLosesFocus() throws {
+        let location = temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let island = InspirationIsland()
+        island.attach(to: library, showsPanel: false)
+        island.open()
+        island.draft = "尚在输入的内容"
+        island.open()
+        XCTAssertTrue(island.expanded)
         XCTAssertEqual(island.draft, "尚在输入的内容")
         XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
 
@@ -112,16 +134,14 @@ final class InspirationTests: XCTestCase {
     }
 
     @MainActor
-    func testReadOnlyLibraryDoesNotOpenTheIslandOrDiscardItsDraft() async throws {
+    func testReadOnlyLibraryDoesNotOpenTheIslandOrDiscardItsDraft() throws {
         let location = temporaryLibrary()
         defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
         let library = Library(location: location, openExisting: true, requireExistingFolder: true)
-        let island = InspirationIsland(hoverDelay: .milliseconds(15))
+        let island = InspirationIsland()
         island.attach(to: library, showsPanel: false)
 
         island.open()
-        island.pointerEntered(true)
-        try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(island.expanded)
 
         island.draft = "保留未保存的灵感"
@@ -129,6 +149,20 @@ final class InspirationTests: XCTestCase {
         XCTAssertEqual(island.draft, "保留未保存的灵感")
         XCTAssertNotNil(island.error)
         XCTAssertFalse(FileManager.default.fileExists(atPath: location.deletingLastPathComponent().path))
+    }
+
+    @MainActor
+    func testAllDocumentsSearchExcludesInspirationButItsOwnListCanFindIt() throws {
+        let location = temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let regularID = try XCTUnwrap(library.createNote(group: nil, template: .blank))
+        library.updateNote(regularID) { $0.body = "共用关键词" }
+        let inspirationID = try library.captureInspiration("共用关键词")
+
+        XCTAssertFalse(library.notes(in: nil).contains { $0.id == inspirationID })
+        XCTAssertEqual(library.notes(in: nil, matching: "共用关键词").map(\.id), [regularID])
+        XCTAssertEqual(library.notes(in: InspirationTimeline.groupID, matching: "共用关键词").map(\.id), [inspirationID])
     }
 
     @MainActor
@@ -358,6 +392,35 @@ final class InspirationTests: XCTestCase {
         XCTAssertThrowsError(try library.captureInspiration("不应写入", at: timestamp + 1, timeZone: zone))
         XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("2026-01-04.md"), encoding: .utf8), note.body)
         XCTAssertEqual(library.data.notes.first { $0.id == id }?.body, note.body)
+    }
+
+    @MainActor
+    func testFirstCaptureFailureCreatesNoEmptyDayAndCanBeRetried() throws {
+        let location = temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let folder = library.documentsFolder.appendingPathComponent(MarkdownLibraryIndex.inspirationsDirectory)
+        let originalIndex = try Data(contentsOf: location)
+        try Data("阻挡目录创建".utf8).write(to: folder)
+        let island = InspirationIsland()
+        island.attach(to: library, showsPanel: false)
+        island.open()
+        island.draft = "应该保留到重试"
+
+        XCTAssertFalse(island.finish())
+        XCTAssertTrue(island.expanded)
+        XCTAssertNotNil(island.error)
+        XCTAssertEqual(island.draft, "应该保留到重试")
+        XCTAssertFalse(library.data.groups.contains { $0.id == InspirationTimeline.groupID })
+        XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: location), originalIndex)
+
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertTrue(island.finish())
+        let reopened = Library(location: location, openExisting: true)
+        let notes = reopened.notes(in: InspirationTimeline.groupID)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(try XCTUnwrap(notes.first).body.contains("> 应该保留到重试"))
     }
 
     private func temporaryLibrary() -> URL {

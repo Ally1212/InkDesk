@@ -4,16 +4,22 @@ import UniformTypeIdentifiers
 @main
 struct InkDeskApp: App {
     @AppStorage("editorZoom") private var editorZoom = 1.0
+    @State private var libraryActions = LibraryActions()
     @NSApplicationDelegateAdaptor(InkDeskAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         Window("文档", id: "library") {
-            LibraryWindow(inspirationIsland: appDelegate.inspirationIsland)
+            LibraryWindow(inspirationIsland: appDelegate.inspirationIsland, libraryActions: libraryActions)
                 .frame(minWidth: 1000, minHeight: 620)
         }
         .defaultSize(width: 1240, height: 770)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .newItem) {
+                Button("导入 Markdown…") { libraryActions.pending = .importMarkdown }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(appDelegate.inspirationIsland.library?.isReadOnly != false)
+            }
             CommandGroup(after: .toolbar) {
                 Button("记灵感") { appDelegate.inspirationIsland.open() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
@@ -29,11 +35,15 @@ struct InkDeskApp: App {
                     .keyboardShortcut("0", modifiers: .command)
             }
         }
+        Settings {
+            InkDeskSettings(island: appDelegate.inspirationIsland, libraryActions: libraryActions)
+        }
     }
 }
 
 private struct LibraryWindow: View {
     let inspirationIsland: InspirationIsland
+    let libraryActions: LibraryActions
     @AppStorage("libraryFolder") private var libraryFolder = ""
     @State private var library: Library?
     @State private var incomingFiles: [URL] = []
@@ -43,7 +53,8 @@ private struct LibraryWindow: View {
     var body: some View {
         Group {
             if let library {
-                Workspace(library: library, incomingFiles: $incomingFiles)
+                Workspace(library: library, incomingFiles: $incomingFiles, inspirationIsland: inspirationIsland,
+                          libraryActions: libraryActions)
             } else {
                 VStack(spacing: 14) {
                     Image(systemName: "folder")
@@ -83,14 +94,24 @@ private struct LibraryWindow: View {
         guard library == nil else { return }
         let environment = ProcessInfo.processInfo.environment
         if let override = environment["INKDESK_LIBRARY_PATH"] {
-            library = Library(location: URL(fileURLWithPath: override))
+            let location = URL(fileURLWithPath: override)
+            library = retainedLibrary(at: location) ?? Library(location: location)
         } else if !libraryFolder.isEmpty {
             open(URL(fileURLWithPath: libraryFolder, isDirectory: true), existing: true)
         }
     }
 
+    private func retainedLibrary(at location: URL) -> Library? {
+        guard let attached = inspirationIsland.library, attached.location == location else { return nil }
+        return attached
+    }
+
     private func open(_ folder: URL, existing: Bool) {
         let location = folder.appendingPathComponent(MarkdownLibraryIndex.fileName)
+        if existing, let attached = retainedLibrary(at: location) {
+            library = attached
+            return
+        }
         let legacy = URL.applicationSupportDirectory
             .appendingPathComponent("InkDesk", isDirectory: true)
             .appendingPathComponent("Library.json")

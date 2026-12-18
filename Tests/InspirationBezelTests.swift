@@ -13,7 +13,6 @@ final class InspirationBezelTests: XCTestCase {
         XCTAssertEqual(frame.midX, metrics.screenFrame.midX)
         XCTAssertEqual(frame.height, 34)
         XCTAssertGreaterThanOrEqual(frame.width - metrics.cameraHousingSize.width, 104)
-        XCTAssertTrue(metrics.hoverTriggerRect().contains(NSPoint(x: frame.midX, y: frame.maxY - 1)))
     }
 
     func testNonNotchedSecondaryDisplayUsesItsOwnCoordinatesAndMenuBar() {
@@ -40,6 +39,64 @@ final class InspirationBezelTests: XCTestCase {
         let shape = DrawerSilhouetteShape(topCornerRadius: 14, bottomCornerRadius: 26)
         XCTAssertEqual(shape.path(in: frame).boundingRect, frame)
         XCTAssertEqual(shape.inset(by: 1).path(in: frame).boundingRect, frame.insetBy(dx: 1, dy: 1))
+    }
+
+    func testIslandSilhouetteExpandsEquallyAroundTheTopCenter() {
+        let canvas = CGRect(x: 0, y: 0, width: 416, height: 196)
+        let compact = CGSize(width: 172, height: 30)
+        var previousWidth: CGFloat = 0
+        var previousHeight: CGFloat = 0
+        for step in 0...30 {
+            let progress = CGFloat(step) / 30
+            let bounds = IslandSilhouette(progress: progress, compactSize: compact,
+                                           expandedSize: canvas.size).path(in: canvas).boundingRect
+            XCTAssertEqual(bounds.minY, canvas.minY)
+            XCTAssertEqual(bounds.midX, canvas.midX, accuracy: 0.001)
+            XCTAssertEqual(canvas.midX - bounds.minX, bounds.maxX - canvas.midX, accuracy: 0.001)
+            XCTAssertGreaterThan(bounds.width, previousWidth)
+            XCTAssertGreaterThan(bounds.height, previousHeight)
+            previousWidth = bounds.width
+            previousHeight = bounds.height
+        }
+        XCTAssertEqual(previousWidth, canvas.width, accuracy: 0.001)
+        XCTAssertEqual(previousHeight, canvas.height, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testHoverReversalCancelsPendingCloseAndLeavesEditingOpen() async throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-island-hover-\(UUID())/Library.json")
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let island = InspirationIsland()
+        island.attach(to: Library(location: location), showsPanel: false)
+
+        island.pointerEntered(true)
+        island.pointerEntered(false)
+        try await Task.sleep(for: .milliseconds(110))
+        XCTAssertFalse(island.expanded)
+
+        island.pointerEntered(true)
+        for _ in 0..<30 where !island.showsDrawer {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertTrue(island.showsDrawer)
+        XCTAssertFalse(island.isEditing)
+
+        island.pointerEntered(false)
+        island.pointerEntered(true)
+        try await Task.sleep(for: .milliseconds(175))
+        XCTAssertTrue(island.showsDrawer)
+
+        island.pointerEntered(false)
+        island.open()
+        island.draft = "保留正在输入的内容"
+        try await Task.sleep(for: .milliseconds(175))
+        XCTAssertTrue(island.isEditing)
+        XCTAssertTrue(island.showsDrawer)
+        XCTAssertEqual(island.draft, "保留正在输入的内容")
+
+        island.dismiss()
+        XCTAssertFalse(island.showsDrawer)
+        XCTAssertEqual(island.draft, "保留正在输入的内容")
     }
 
     @MainActor
@@ -156,7 +213,7 @@ final class InspirationBezelTests: XCTestCase {
         let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: image)
         let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-        XCTAssertEqual(view.bounds.size, NSSize(width: 388, height: 184))
+        XCTAssertEqual(view.bounds.size, island.expandedSize)
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.name = name
         attachment.lifetime = .keepAlways

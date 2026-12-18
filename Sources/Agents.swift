@@ -290,14 +290,17 @@ final class ChatSession {
 
     var agent: InstalledAgent? { agents.first { $0.kind == selectedAgent } }
 
-    func refresh() {
-        agents = InstalledAgent.discover()
+    func refresh(_ installed: [InstalledAgent] = InstalledAgent.discover()) {
+        agents = installed
         if agent == nil { selectedAgent = agents.first?.kind }
     }
 
     func updateContext(_ value: ChatContext?) {
         guard context != value else { return }
-        if !messages.isEmpty || running || error != nil { reset() }
+        let sameSource = context?.sourceID == value?.sourceID && context?.scope == value?.scope
+        if (!sameSource || value?.scope == .selection), !messages.isEmpty || running || error != nil {
+            reset()
+        }
         context = value
     }
 

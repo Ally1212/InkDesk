@@ -205,6 +205,46 @@ final class NoteDeletionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: location), externalIndex)
     }
 
+    @MainActor
+    func testBatchTrashesOnlySelectedNotesAndKeepsTheirMarkdownBytes() throws {
+        let location = temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: location.deletingLastPathComponent()) }
+        let library = Library(location: location)
+        let unselected = try XCTUnwrap(library.data.notes.first)
+        let first = try XCTUnwrap(library.importMarkdown(MarkdownFile(text: "第一篇\n"), title: "第一篇", group: nil))
+        let second = try XCTUnwrap(library.importMarkdown(MarkdownFile(text: "第二篇\r\n"), title: "第二篇", group: nil))
+        let moved = try library.deleteNotes([first, second])
+        defer { moved.forEach { try? FileManager.default.removeItem(at: $0) } }
+
+        XCTAssertEqual(Set(try moved.map { try Data(contentsOf: $0) }), [Data("第一篇\n".utf8), Data("第二篇\r\n".utf8)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MarkdownLibraryIndex.file(for: first, nextTo: location).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MarkdownLibraryIndex.file(for: second, nextTo: location).path))
+        let reopened = Library(location: location, openExisting: true)
+        XCTAssertNil(reopened.storageError)
+        XCTAssertEqual(reopened.data.notes.map(\.id), [unselected.id])
+    }
+
+    @MainActor
+    func testFailureDuringBatchRestoresTheFirstTrashedNote() throws {
+        let location = temporaryLibrary()
+        let folder = location.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library(location: location)
+        let first = try XCTUnwrap(library.data.notes.first)
+        let second = try XCTUnwrap(library.importMarkdown(MarkdownFile(text: "未移动"), title: "第二篇", group: nil))
+        let index = try Data(contentsOf: location)
+        let manager = DeletionFileManager(folder: folder)
+        manager.afterTrash = { manager.failToTrash = true }
+
+        XCTAssertThrowsError(try library.deleteNotes([first.id, second], fileManager: manager))
+        manager.afterTrash = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manager.trashURL.path))
+        XCTAssertEqual(try Data(contentsOf: MarkdownLibraryIndex.file(for: first, nextTo: location)), Data(first.body.utf8))
+        XCTAssertEqual(try Data(contentsOf: MarkdownLibraryIndex.file(for: second, nextTo: location)), Data("未移动".utf8))
+        XCTAssertEqual(try Data(contentsOf: location), index)
+        XCTAssertEqual(Set(library.data.notes.map(\.id)), [first.id, second])
+    }
+
     private func temporaryLibrary() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-deletion-\(UUID())")
             .appendingPathComponent(MarkdownLibraryIndex.fileName)

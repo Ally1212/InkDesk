@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 
 struct DisplayBezelMetrics: Equatable {
-    static let defaultDrawerSize = NSSize(width: 388, height: 184)
+    static let defaultDrawerSize = NSSize(width: 416, height: 196)
 
     let screenFrame: NSRect
     let visibleFrame: NSRect
@@ -35,11 +35,6 @@ struct DisplayBezelMetrics: Equatable {
                       width: round(width), height: round(height))
     }
 
-    func hoverTriggerRect() -> NSRect {
-        let width = max(compactWidth, 180)
-        let height = max(compactHeight + 4, 30)
-        return NSRect(x: screenFrame.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
-    }
 }
 
 extension NSScreen {

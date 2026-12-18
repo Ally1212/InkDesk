@@ -25,7 +25,7 @@ struct NoteTemplate: Codable, Identifiable {
     static let builtIns = [blank, diary, meeting]
 }
 
-struct Note: Codable, Identifiable {
+struct Note: Codable, Identifiable, Sendable {
     var id = UUID()
     var groupID: UUID?
     var title: String
@@ -145,7 +145,7 @@ final class Library {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return data.notes
             .filter { note in
-                (group == nil || note.groupID == group)
+                (group.map { note.groupID == $0 } ?? (!note.isInspiration && note.groupID != InspirationTimeline.groupID))
                     && (search.isEmpty || note.title.localizedStandardContains(search)
                         || note.body.localizedStandardContains(search))
             }
@@ -248,46 +248,137 @@ final class Library {
         persist()
     }
 
+    func applyMarkdownCleanup(_ plan: MarkdownCleanupPlan) throws {
+        guard !plan.changes.isEmpty else { return }
+        guard !isReadOnly else { throw MarkdownCleanupError.readOnly }
+        guard dirtyBodies.isEmpty, storageError == nil else { throw MarkdownCleanupError.unsavedChanges }
+        let originals = Dictionary(uniqueKeysWithValues: plan.originals.map { ($0.id, $0) })
+        guard data.notes.count == originals.count, data.notes.allSatisfy({ note in
+            guard let original = originals[note.id] else { return false }
+            return original.title == note.title && original.body.utf8.elementsEqual(note.body.utf8)
+        }) else { throw MarkdownCleanupError.libraryChanged }
+
+        try validateStorage()
+        let files = try Dictionary(uniqueKeysWithValues: data.notes.map { note in
+            let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
+            let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+            guard values.isSymbolicLink != true, values.isRegularFile == true,
+                  try Self.readIfPresent(file) == Data(note.body.utf8) else {
+                throw MarkdownLibraryError.changedOutsideApp(note.displayTitle)
+            }
+            return (note.id, file)
+        })
+
+        let changes = Dictionary(uniqueKeysWithValues: plan.changes.map { ($0.id, $0) })
+        var updated = data
+        for index in updated.notes.indices {
+            guard let change = changes[updated.notes[index].id] else { continue }
+            updated.notes[index].title = change.title
+            updated.notes[index].body = change.body
+        }
+        let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(updated))
+
+        var written: [(MarkdownCleanupChange, URL)] = []
+        do {
+            for change in plan.changes where change.bodyChanged {
+                guard let file = files[change.id],
+                      try Self.readIfPresent(file) == Data(change.original.body.utf8) else {
+                    throw MarkdownLibraryError.changedOutsideApp(change.original.displayTitle)
+                }
+                try Data(change.body.utf8).write(to: file, options: .atomic)
+                written.append((change, file))
+            }
+            try validateStorage()
+            try encoded.write(to: location, options: .atomic)
+        } catch {
+            var failedRestores: [String] = []
+            for (change, file) in written.reversed() {
+                do {
+                    guard try Self.readIfPresent(file) == Data(change.body.utf8) else {
+                        throw MarkdownLibraryError.changedOutsideApp(change.original.displayTitle)
+                    }
+                    try Data(change.original.body.utf8).write(to: file, options: .atomic)
+                } catch {
+                    failedRestores.append(change.original.displayTitle)
+                }
+            }
+            if !failedRestores.isEmpty {
+                let problem = MarkdownCleanupError.restoreFailed(failedRestores)
+                storageError = problem.localizedDescription
+                throw problem
+            }
+            throw error
+        }
+
+        savedIndex = encoded
+        for change in plan.changes where change.bodyChanged { savedBodies[change.id] = change.body }
+        data = updated
+    }
+
     @discardableResult
     func deleteNote(_ id: UUID, fileManager: FileManager = .default) throws -> URL? {
+        try deleteNotes([id], fileManager: fileManager).first
+    }
+
+    @discardableResult
+    func deleteNotes(_ ids: Set<UUID>, fileManager: FileManager = .default) throws -> [URL] {
         guard !isReadOnly else { throw MarkdownLibraryError.readOnly }
-        guard let note = data.notes.first(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard !ids.isEmpty else { return [] }
+        let notes = data.notes.filter { ids.contains($0.id) }
+        guard notes.count == ids.count else { throw CocoaError(.fileNoSuchFile) }
         if !dirtyBodies.isEmpty || storageError != nil {
             persist()
             if let storageError { throw MarkdownLibraryError.deletionFailed(storageError) }
         }
         try validateStorage()
-        let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
-        let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
-        guard values.isSymbolicLink != true, values.isRegularFile == true,
-              let expected = savedBodies[id], try Data(contentsOf: file) == Data(expected.utf8) else {
-            throw MarkdownLibraryError.changedOutsideApp(note.displayTitle)
+        let sources = try notes.map { note -> (note: Note, file: URL, bytes: Data) in
+            let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
+            let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+            guard values.isSymbolicLink != true, values.isRegularFile == true,
+                  let expected = savedBodies[note.id].map({ Data($0.utf8) }),
+                  try Data(contentsOf: file) == expected else {
+                throw MarkdownLibraryError.changedOutsideApp(note.displayTitle)
+            }
+            return (note, file, expected)
         }
         var snapshot = data
-        snapshot.notes.removeAll { $0.id == id }
+        snapshot.notes.removeAll { ids.contains($0.id) }
         let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(snapshot))
-        var trashedURL: NSURL?
-        try fileManager.trashItem(at: file, resultingItemURL: &trashedURL)
+        var moved: [(name: String, file: URL, trash: URL?)] = []
         do {
+            for source in sources {
+                guard try Self.readIfPresent(source.file) == source.bytes else {
+                    throw MarkdownLibraryError.changedOutsideApp(source.note.displayTitle)
+                }
+                var destination: NSURL?
+                try fileManager.trashItem(at: source.file, resultingItemURL: &destination)
+                moved.append((source.note.displayTitle, source.file, destination as URL?))
+            }
             try validateStorage()
             try encoded.write(to: location, options: .atomic)
         } catch {
             let deletionError = error
-            do {
-                guard let trashedURL else { throw CocoaError(.fileNoSuchFile) }
-                try fileManager.moveItem(at: trashedURL as URL, to: file)
-            } catch {
-                let recovery = trashedURL?.path ?? note.displayTitle
-                storageError = "删除未完成，原文保留在废纸篓：\(recovery)。无法恢复原路径：\(error.localizedDescription)"
-                throw MarkdownLibraryError.deletionFailed(storageError ?? deletionError.localizedDescription)
+            var failed: [String] = []
+            for item in moved.reversed() {
+                do {
+                    guard let trash = item.trash else { throw CocoaError(.fileNoSuchFile) }
+                    try fileManager.moveItem(at: trash, to: item.file)
+                } catch {
+                    failed.append(item.trash?.path ?? item.name)
+                }
+            }
+            if !failed.isEmpty {
+                let message = "删除未完成，以下原文保留在废纸篓：\(failed.joined(separator: "、"))。"
+                storageError = message
+                throw MarkdownLibraryError.deletionFailed(message)
             }
             throw deletionError
         }
         data = snapshot
         savedIndex = encoded
-        savedBodies.removeValue(forKey: id)
-        dirtyBodies.remove(id)
-        return trashedURL as URL?
+        for id in ids { savedBodies.removeValue(forKey: id) }
+        dirtyBodies.subtract(ids)
+        return moved.compactMap(\.trash)
     }
 
     @discardableResult
@@ -303,25 +394,47 @@ final class Library {
         let timeline = InspirationTimeline(timestamp: timestamp, timeZone: timeZone)
         let day = timeline.day
         guard InspirationTimeline.isValidDay(day) else { throw MarkdownLibraryError.invalidIndex }
-        let index: Int
-        if let existing = data.notes.firstIndex(where: { $0.inspirationDay == day }) {
-            index = existing
-        } else {
-            let groupID = InspirationTimeline.groupID
-            if !data.groups.contains(where: { $0.id == groupID }) {
-                data.groups.append(NoteGroup(id: groupID, name: InspirationTimeline.groupName, templateID: NoteTemplate.blank.id))
-            }
-            index = data.notes.count
-            _ = insert(Note(groupID: groupID, title: day, body: "", modified: timestamp, inspirationDay: day))
-            if let storageError { throw InspirationSaveError.library(storageError) }
+        try validateStorage()
+        if let index = data.notes.firstIndex(where: { $0.inspirationDay == day }) {
+            var note = data.notes[index]
+            note.body = timeline.appending(text, to: note.body)
+            note.modified = timestamp
+            try writeBody(note)
+            data.notes[index] = note
+            return note.id
         }
 
-        var note = data.notes[index]
-        note.body = timeline.appending(text, to: note.body)
-        note.modified = timestamp
-        try validateStorage()
+        let groupID = InspirationTimeline.groupID
+        let note = Note(groupID: groupID, title: day, body: timeline.appending(text, to: ""),
+                        modified: timestamp, inspirationDay: day)
+        var snapshot = data
+        if !snapshot.groups.contains(where: { $0.id == groupID }) {
+            snapshot.groups.append(NoteGroup(id: groupID, name: InspirationTimeline.groupName,
+                                             templateID: NoteTemplate.blank.id))
+        }
+        snapshot.notes.append(note)
+        let encoded = try JSONEncoder().encode(MarkdownLibraryIndex(snapshot))
+        let file = try MarkdownLibraryIndex.file(for: note, nextTo: location)
+        guard try Self.readIfPresent(file) == nil else {
+            throw MarkdownLibraryError.changedOutsideApp(note.displayTitle)
+        }
         try writeBody(note)
-        data.notes[index] = note
+        do {
+            try validateStorage()
+            try encoded.write(to: location, options: .atomic)
+        } catch {
+            savedBodies.removeValue(forKey: note.id)
+            do {
+                try validateDocumentFolders()
+                let bytes = MarkdownFile(text: note.body).data
+                if try Self.readIfPresent(file) == bytes { try FileManager.default.removeItem(at: file) }
+            } catch {
+                throw InspirationSaveError.library("保存未完成。请保留草稿，并检查 \(file.path)。\(error.localizedDescription)")
+            }
+            throw error
+        }
+        savedIndex = encoded
+        data = snapshot
         return note.id
     }
 
@@ -353,6 +466,10 @@ final class Library {
 
     private func validateStorage() throws {
         guard try Self.readIfPresent(location) == savedIndex else { throw MarkdownLibraryError.indexChanged }
+        try validateDocumentFolders()
+    }
+
+    private func validateDocumentFolders() throws {
         if try documentsFolder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
             throw MarkdownLibraryError.symbolicLink
         }

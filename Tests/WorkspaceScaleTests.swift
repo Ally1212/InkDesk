@@ -23,13 +23,10 @@ final class WorkspaceScaleTests: XCTestCase {
         for preset in WorkspaceScale.presets {
             let scale = WorkspaceScale(zoom: preset)
             XCTAssertEqual(scale.points(13), CGFloat(13 * preset), accuracy: 0.001)
-            XCTAssertEqual(scale.sidebarMaximumWidth, CGFloat(240 * preset), accuracy: 0.001)
-            XCTAssertEqual(scale.listMaximumWidth, CGFloat(400 * preset), accuracy: 0.001)
             XCTAssertGreaterThanOrEqual(scale.rowHeight, 28)
             XCTAssertGreaterThanOrEqual(scale.controlSize, 28)
             XCTAssertLessThanOrEqual(scale.sidebarMinimumWidth, scale.sidebarIdealWidth)
-            XCTAssertLessThanOrEqual(scale.listMinimumWidth, scale.listIdealWidth)
-            XCTAssertLessThanOrEqual(scale.sidebarMinimumWidth + scale.listMinimumWidth + 300 + 260 + 3, 1000)
+            XCTAssertLessThanOrEqual(scale.sidebarMinimumWidth + 540 + 1, 1000)
         }
     }
 
@@ -90,7 +87,7 @@ final class WorkspaceScaleTests: XCTestCase {
         let editor = try XCTUnwrap(descendants(of: WKWebView.self, in: view).first)
         XCTAssertEqual(editor.pageZoom, 0.75)
         let split = try XCTUnwrap(descendants(of: NSSplitView.self, in: view).first)
-        XCTAssertEqual(split.arrangedSubviews.count, 3)
+        XCTAssertEqual(split.arrangedSubviews.count, 2)
         let scale = WorkspaceScale(zoom: zoom)
         split.setPosition(scale.sidebarMinimumWidth, ofDividerAt: 0)
         settle(view)

@@ -9,7 +9,7 @@ const outputDirectory = resolve(editorRoot, '../Sources/EditorAssets')
 rmSync(outputDirectory, { recursive: true, force: true })
 mkdirSync(outputDirectory, { recursive: true })
 
-const { metafile } = await build({
+const editor = await build({
   absWorkingDir: editorRoot,
   entryPoints: [resolve(editorRoot, 'src/main.js')],
   outdir: outputDirectory,
@@ -28,10 +28,25 @@ const { metafile } = await build({
   },
 })
 
+const formatter = await build({
+  absWorkingDir: editorRoot,
+  entryPoints: [resolve(editorRoot, 'src/markdown-cleanup.mjs')],
+  outfile: resolve(outputDirectory, 'markdown-cleanup.js'),
+  bundle: true,
+  format: 'iife',
+  globalName: 'WenyeMarkdownCleanup',
+  // JavaScriptCore has no DOM. Use the worker-compatible entity decoder.
+  conditions: ['worker'],
+  target: ['safari16'],
+  minify: true,
+  legalComments: 'inline',
+  metafile: true,
+})
+
 copyFileSync(resolve(editorRoot, 'static/editor.html'), resolve(outputDirectory, 'editor.html'))
 
 const dependencies = new Set()
-for (const input of Object.keys(metafile.inputs)) {
+for (const input of [...Object.keys(editor.metafile.inputs), ...Object.keys(formatter.metafile.inputs)]) {
   const packagePath = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1]
   if (packagePath) dependencies.add(packagePath)
 }

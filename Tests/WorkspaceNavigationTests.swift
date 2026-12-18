@@ -5,51 +5,15 @@ import XCTest
 
 final class WorkspaceNavigationTests: XCTestCase {
     @MainActor
-    func testExpandedSidebarRendersTheGroupListInCompactRows() throws {
-        let groups = sampleGroups()
-        let size = try render(groups: groups, selected: groups[1].id, name: "Compact sidebar")
-        XCTAssertTrue((180...220).contains(size.height))
-    }
-
-    @MainActor
-    func testCollapsedSidebarKeepsThePrimaryDestinationsAndAddButton() throws {
-        let size = try render(groups: sampleGroups(), expanded: false, name: "Collapsed sidebar")
-        XCTAssertTrue((120...150).contains(size.height))
-    }
-
-    @MainActor
-    func testNarrowReadOnlySidebarSupportsDarkModeAndLongNames() throws {
-        let groups = [NoteGroup(name: "一段很长的分组名称不能挤坏侧栏", templateID: "blank")]
-        let size = try render(groups: groups, selected: groups[0].id, width: 140, canEdit: false,
-                              appearance: .darkAqua, name: "Narrow readonly dark sidebar")
-        XCTAssertEqual(size.width, 160)
-        XCTAssertTrue((150...190).contains(size.height))
-    }
-
-    @MainActor
-    func testEmptySidebarStillOffersNavigationAndGroupCreation() throws {
-        let size = try render(groups: [], name: "Empty sidebar")
-        XCTAssertTrue((150...185).contains(size.height))
-    }
-
-    @MainActor
-    func testNavigationScalesItsLayoutInBothDirections() throws {
-        let groups = sampleGroups()
-        let small = try render(groups: groups, zoom: 0.8, name: "Sidebar at 80 percent")
-        let normal = try render(groups: groups, name: "Sidebar at 100 percent")
-        let large = try render(groups: groups, zoom: 1.5, name: "Sidebar at 150 percent")
+    func testSegmentedNavigationFitsInOneRowInADarkSidebar() throws {
+        let small = try render(zoom: 0.8, name: "Sidebar at 80 percent")
+        let normal = try render(name: "Segmented sidebar destinations")
+        let large = try render(selected: InspirationTimeline.groupID, width: 130, zoom: 1.5,
+                               appearance: .darkAqua, name: "Narrow dark sidebar")
+        XCTAssertEqual(large.width, 150)
+        XCTAssertTrue((54...62).contains(normal.height))
         XCTAssertLessThan(small.height, normal.height)
         XCTAssertGreaterThan(large.height, normal.height)
-        XCTAssertGreaterThan(large.height, small.height * 1.4)
-    }
-
-    @MainActor
-    func testLargeNavigationFitsNarrowDarkAndReadOnlySidebars() throws {
-        let groups = [NoteGroup(name: "放大后较长的分组名称依然可用", templateID: "blank")]
-        let size = try render(groups: groups, selected: groups[0].id, width: 130, canEdit: false,
-                              zoom: 1.5, appearance: .darkAqua, name: "Large narrow dark sidebar")
-        XCTAssertEqual(size.width, 150)
-        XCTAssertLessThan(size.height, 300)
     }
 
     @MainActor
@@ -75,20 +39,11 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertTrue(library.data.notes.isEmpty)
     }
 
-    private func sampleGroups() -> [NoteGroup] {
-        [NoteGroup(name: "写作", templateID: "blank"), NoteGroup(name: "日记", templateID: "diary"),
-         NoteGroup(id: InspirationTimeline.groupID, name: "灵感", templateID: "blank")]
-    }
-
     @MainActor
-    private func render(groups: [NoteGroup], selected: UUID? = nil, expanded: Bool = true,
-                        width: CGFloat = 157, canEdit: Bool = true,
-                        zoom: Double = 1,
+    private func render(selected: UUID? = nil, width: CGFloat = 157, zoom: Double = 1,
                         appearance: NSAppearance.Name = .aqua, name: String) throws -> NSSize {
-        let navigation = WorkspaceNavigation(groups: groups, selectedGroupID: selected,
-                                             groupsExpanded: .constant(expanded), canEditGroups: canEdit,
-                                             onSelect: { _ in }, onEdit: { _ in }, onExport: { _ in },
-                                             canExport: { _ in true }, zoom: zoom)
+        let navigation = WorkspaceNavigation(selectedGroupID: selected, onSelect: { _ in },
+                                             exportInspiration: nil, zoom: zoom)
         let content = NSHostingView(rootView: navigation.frame(width: width).padding(10))
         let fittingSize = content.fittingSize
         let view = NSHostingView(rootView: navigation.padding(10)

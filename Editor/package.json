@@ -2,11 +2,16 @@
   "name": "wenye-editor",
   "private": true,
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "7.25.0",
-    "@milkdown/kit": "7.25.0"
+    "@milkdown/kit": "7.25.0",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

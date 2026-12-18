@@ -26,8 +26,10 @@ struct MarkdownArchive: FileDocument {
         component(title, fallback: "文页-Markdown")
     }
 
-    static func create(from snapshot: LibrarySnapshot, groupID: UUID? = nil) throws -> Self {
-        let notes = snapshot.notes.filter { groupID == nil || $0.groupID == groupID }
+    static func create(from snapshot: LibrarySnapshot, groupID: UUID? = nil, selectedIDs: Set<UUID>? = nil) throws -> Self {
+        let notes = snapshot.notes.filter { note in
+            (groupID == nil || note.groupID == groupID) && (selectedIDs?.contains(note.id) ?? true)
+        }
         guard !notes.isEmpty else { throw MarkdownArchiveError.empty }
         let manager = FileManager.default
         let work = manager.temporaryDirectory.appendingPathComponent("wenye-export-\(UUID())", isDirectory: true)

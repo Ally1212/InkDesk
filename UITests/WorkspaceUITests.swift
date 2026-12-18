@@ -36,12 +36,15 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(editor.staticTexts["Edited in the document page"].waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "Edited inspiration")
 
-        app.buttons["delete-note"].click()
+        let actions = app.descendants(matching: .any).matching(identifier: "document-actions").firstMatch
+        actions.click()
+        app.menuItems["删除文档…"].click()
         let cancel = app.buttons["取消"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         cancel.click()
         XCTAssertTrue(editor.staticTexts["Edited in the document page"].exists)
-        app.buttons["delete-note"].click()
+        actions.click()
+        app.menuItems["删除文档…"].click()
         let confirm = app.buttons["移到废纸篓"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.click()
@@ -52,46 +55,31 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["还没有灵感"].waitForExistence(timeout: 10))
     }
 
-    func testWorkspaceZoomIsIndependentAndSurvivesRelaunch() throws {
-        continueAfterFailure = false
+    func testSettingsKeepSidebarAndDocumentZoomIndependent() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-workspace-zoom-ui-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = XCUIApplication()
-        app.launchArguments += ["-editorZoom", "1.0"]
         app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
         app.launch()
         defer { app.terminate() }
-        let workspaceZoom = app.descendants(matching: .any).matching(identifier: "workspace-zoom").firstMatch
-        XCTAssertTrue(workspaceZoom.waitForExistence(timeout: 10))
-        let title = app.textFields["note-title"].value as? String
-        workspaceZoom.click()
-        app.menuItems["80%"].click()
-        XCTAssertEqual(workspaceZoom.value as? String, "80%")
-        let editorZoom = app.descendants(matching: .any).matching(identifier: "editor-zoom").firstMatch
-        XCTAssertEqual(editorZoom.value as? String, "100%")
-        XCTAssertEqual(app.textFields["note-title"].value as? String, title)
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(workspaceZoom.waitForExistence(timeout: 10))
-        XCTAssertEqual(workspaceZoom.value as? String, "80%")
-        workspaceZoom.click()
-        app.menuItems["150%"].click()
-        XCTAssertEqual(workspaceZoom.value as? String, "150%")
-        XCTAssertTrue(app.textFields["note-search"].isHittable)
-        XCTAssertTrue(app.buttons["export-markdown-archive"].isHittable)
-        workspaceZoom.click()
-        app.menuItems["缩小侧栏与列表"].click()
-        XCTAssertEqual(workspaceZoom.value as? String, "140%")
-        workspaceZoom.click()
-        app.menuItems["恢复侧栏与列表大小（100%）"].click()
-        XCTAssertEqual(workspaceZoom.value as? String, "100%")
+        XCTAssertTrue(app.textFields["note-search"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.sliders["workspace-zoom"].exists)
+
+        app.typeKey(",", modifierFlags: .command)
+        let sidebar = app.sliders["workspace-zoom"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        let originalDocumentZoom = app.staticTexts["editor-zoom-percent"].value as? String
+        sidebar.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(app.staticTexts["workspace-zoom-percent"].value as? String, "150%")
+        XCTAssertEqual(app.staticTexts["editor-zoom-percent"].value as? String, originalDocumentZoom)
+        app.buttons["workspace-zoom-reset"].click()
+        XCTAssertEqual(app.staticTexts["workspace-zoom-percent"].value as? String, "100%")
     }
 
-    func testCompactSidebarHidesSecondaryActionsAndCanCollapseGroups() throws {
+    func testSidebarOpensLibraryActionsInSeparateSettingsWindow() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-sidebar-ui-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = XCUIApplication()
-        app.launchArguments += ["-sidebarGroupsExpanded", "YES"]
         app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
         app.launch()
         defer { app.terminate() }
@@ -100,16 +88,14 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["今日日记"].exists)
         XCTAssertFalse(app.buttons["管理模板"].exists)
         XCTAssertTrue(app.buttons["export-markdown-archive"].exists)
-        XCTAssertTrue(app.buttons["写作"].exists)
-        app.buttons["toggle-groups"].click()
         XCTAssertFalse(app.buttons["写作"].exists)
-        app.buttons["toggle-groups"].click()
-        XCTAssertTrue(app.buttons["写作"].exists)
-        app.descendants(matching: .any).matching(identifier: "sidebar-more").firstMatch.click()
-        XCTAssertTrue(app.menuItems["今日日记"].exists)
-        XCTAssertTrue(app.menuItems["导入 Markdown"].exists)
-        XCTAssertTrue(app.menuItems["管理模板"].exists)
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "group-picker").firstMatch.exists)
+        XCTAssertFalse(app.buttons["move-note"].exists)
+        openLibrarySettings(app)
+        XCTAssertTrue(app.buttons["settings-diary"].exists)
+        XCTAssertTrue(app.buttons["settings-import"].exists)
+        XCTAssertTrue(app.buttons["settings-templates"].exists)
+        XCTAssertTrue(app.windows["文档"].exists)
     }
 
     func testInspirationIslandSavesWhenTheMainWindowTakesFocus() throws {
@@ -123,6 +109,7 @@ final class WorkspaceUITests: XCTestCase {
 
         let island = app.buttons["inspiration-island"]
         XCTAssertTrue(island.waitForExistence(timeout: 10))
+        XCTAssertTrue(island.isHittable)
         island.click()
         let input = app.textViews["inspiration-draft"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -130,7 +117,7 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["inspiration-group"].click()
         let editor = app.webViews.firstMatch
         XCTAssertTrue(editor.staticTexts["Captured from the island"].waitForExistence(timeout: 10))
-        XCTAssertTrue(island.exists)
+        XCTAssertTrue(island.isHittable)
         XCTAssertFalse(input.exists)
 
         let documents = folder.appendingPathComponent("Markdown/灵感", isDirectory: true)
@@ -139,35 +126,60 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(bodies.filter { $0.contains("> Captured from the island") }.count, 1)
     }
 
-    func testZoomControlsAdjustTheDocumentWithoutChangingContent() throws {
+    func testInspirationHoverOpensDirectlyAndClickStartsWriting() throws {
         continueAfterFailure = false
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-direct-capture-ui-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = XCUIApplication()
+        app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
+        app.launch()
+        defer { app.terminate() }
+
+        let island = app.buttons["inspiration-island"]
+        let input = app.textViews["inspiration-draft"]
+        let archive = app.buttons["finish-inspiration"]
+        XCTAssertTrue(island.waitForExistence(timeout: 10))
+        island.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2)).hover()
+        island.hover()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertFalse(archive.isEnabled)
+        input.click()
+        XCTAssertTrue(archive.isEnabled)
+        input.typeText("Continue writing here" + XCUIKeyboardKey.escape.rawValue)
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Markdown/灵感").path))
+
+        island.click()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, "Continue writing here")
+        input.typeText("\n")
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        let files = try FileManager.default.contentsOfDirectory(
+            at: folder.appendingPathComponent("Markdown/灵感"), includingPropertiesForKeys: nil
+        )
+        XCTAssertEqual(files.count, 1)
+        XCTAssertTrue(try String(contentsOf: XCTUnwrap(files.first), encoding: .utf8).contains("> Continue writing here"))
+    }
+
+    func testDocumentZoomCommandsPreserveTheSelectedNote() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-zoom-ui-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = XCUIApplication()
-        app.launchArguments += ["-editorZoom", "1.0"]
         app.launchEnvironment["INKDESK_LIBRARY_PATH"] = folder.appendingPathComponent("Library.json").path
         app.launch()
         defer { app.terminate() }
         let editor = app.webViews.firstMatch
         XCTAssertTrue(editor.staticTexts["新建和编辑"].waitForExistence(timeout: 10))
         let title = app.textFields["note-title"].value as? String
-        let zoom = app.descendants(matching: .any).matching(identifier: "editor-zoom").firstMatch
-        XCTAssertTrue(zoom.waitForExistence(timeout: 5))
-        XCTAssertEqual(zoom.value as? String, "100%")
-
-        app.buttons["zoom-in"].click()
-        XCTAssertEqual(zoom.value as? String, "110%")
-        app.buttons["zoom-out"].click()
-        XCTAssertEqual(zoom.value as? String, "100%")
-        zoom.click()
-        app.menuItems["150%"].click()
-        XCTAssertEqual(zoom.value as? String, "150%")
-        XCTAssertEqual(app.textFields["note-title"].value as? String, title)
-        XCTAssertTrue(editor.staticTexts["新建和编辑"].exists)
-
         app.typeKey("0", modifierFlags: .command)
-        XCTAssertEqual(zoom.value as? String, "100%")
-        XCTAssertTrue(app.buttons["export-markdown-archive"].isEnabled)
+        app.typeKey("+", modifierFlags: .command)
+        XCTAssertTrue(editor.staticTexts["新建和编辑"].exists)
+        XCTAssertEqual(app.textFields["note-title"].value as? String, title)
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.sliders["editor-zoom"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["editor-zoom-percent"].value as? String, "110%")
+        app.buttons["editor-zoom-reset"].click()
+        XCTAssertEqual(app.staticTexts["editor-zoom-percent"].value as? String, "100%")
     }
 
     func testFirstLaunchRequiresSelectingALibraryFolder() {
@@ -191,8 +203,8 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["新建和编辑"].waitForExistence(timeout: 5))
 
-        app.descendants(matching: .any).matching(identifier: "sidebar-more").firstMatch.click()
-        app.menuItems["管理模板"].click()
+        openLibrarySettings(app)
+        app.buttons["settings-templates"].click()
         let newTemplate = app.buttons["新建模板"]
         XCTAssertTrue(newTemplate.waitForExistence(timeout: 5))
         newTemplate.click()
@@ -208,7 +220,13 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["保存模板"].click()
         app.buttons["关闭"].click()
 
-        app.buttons["new-group"].click()
+        openLibrarySettings(app)
+        let newGroup = app.buttons["settings-new-group"]
+        if !newGroup.isHittable {
+            app.scrollViews.containing(.button, identifier: "settings-new-group").firstMatch
+                .scroll(byDeltaX: 0, deltaY: -440)
+        }
+        newGroup.click()
         let groupName = app.textFields["分组名称"]
         XCTAssertTrue(groupName.waitForExistence(timeout: 5))
         groupName.click()
@@ -243,13 +261,19 @@ final class WorkspaceUITests: XCTestCase {
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
 
-        app.buttons["new-group"].click()
+        openLibrarySettings(app)
+        let newGroup = app.buttons["settings-new-group"]
+        if !newGroup.isHittable {
+            app.scrollViews.containing(.button, identifier: "settings-new-group").firstMatch
+                .scroll(byDeltaX: 0, deltaY: -440)
+        }
+        newGroup.click()
         let groupName = app.textFields["分组名称"]
         XCTAssertTrue(groupName.waitForExistence(timeout: 5))
         groupName.click()
         groupName.typeText("Research")
         app.buttons["保存分组"].click()
-        XCTAssertTrue(app.buttons["Research"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["document-list-summary"].label.hasPrefix("Research ·"))
 
         app.buttons["new-note"].click()
         let title = app.textFields["note-title"]
@@ -265,10 +289,10 @@ final class WorkspaceUITests: XCTestCase {
         body.typeText("SELECTED_MARKER")
         app.buttons["toggle-chat"].click()
 
-        let scope = app.popUpButtons["scope-picker"]
+        let scope = app.buttons["scope-picker"]
         XCTAssertTrue(scope.waitForExistence(timeout: 5))
         scope.click()
-        app.menuItems["选中文字"].click()
+        app.buttons["scope-option-选中文字"].click()
         body.click()
         app.typeKey("a", modifierFlags: .command)
         let context = app.buttons["context-preview"]
@@ -302,12 +326,21 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(relaunchedBody.waitForExistence(timeout: 10))
         XCTAssertTrue(relaunchedBody.staticTexts["UI_AGENT_REPLY"].waitForExistence(timeout: 5))
 
-        app.descendants(matching: .any).matching(identifier: "sidebar-more").firstMatch.click()
-        app.menuItems["今日日记"].click()
+        openLibrarySettings(app)
+        app.buttons["settings-diary"].click()
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["明日计划"].waitForExistence(timeout: 10))
         let diaryTitle = app.textFields["note-title"].value as? String
-        app.descendants(matching: .any).matching(identifier: "sidebar-more").firstMatch.click()
-        app.menuItems["今日日记"].click()
+        openLibrarySettings(app)
+        app.buttons["settings-diary"].click()
         XCTAssertEqual(app.textFields["note-title"].value as? String, diaryTitle)
     }
+
+    private func openLibrarySettings(_ app: XCUIApplication) {
+        app.buttons["open-settings"].click()
+        let libraryTab = app.buttons["笔记库"]
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 5))
+        libraryTab.click()
+        XCTAssertTrue(app.buttons["settings-diary"].waitForExistence(timeout: 5))
+    }
+
 }

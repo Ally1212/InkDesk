@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import InkDesk
@@ -250,5 +251,37 @@ final class InkDeskTests: XCTestCase {
         XCTAssertThrowsError(try AgentKind.claude.reply(from: Data(#"{"result":"Login required","is_error":true}"#.utf8)))
         XCTAssertThrowsError(try AgentKind.hermes.reply(from: Data(#"{"type":"result","exit_code":0,"text":"⚠️ No reply: provider failed"}"#.utf8)))
         XCTAssertThrowsError(try AgentKind.kimi.reply(from: Data("Error code: 401".utf8)))
+    }
+
+    @MainActor
+    func testAppBundlesTheBrandImageForEachSupportedAgent() {
+        for kind in AgentKind.allCases {
+            XCTAssertNotNil(NSImage(named: "agent-\(kind.rawValue)"), kind.title)
+        }
+    }
+
+    @MainActor
+    func testChatRetainsMessagesAcrossEditsToTheSameDocument() async throws {
+        let executable = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-chat-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: executable) }
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"fixture reply"}}'
+        """
+        try Data(script.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let chat = ChatSession()
+        chat.refresh([InstalledAgent(kind: .codex, executable: executable)])
+        let noteID = UUID()
+        let original = ChatContext(scope: .document, sourceID: noteID, label: "原文", content: "第一段")
+        chat.input = "提炼这段"
+        chat.send(context: original)
+        for _ in 0..<60 where chat.running { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(chat.messages.map(\.text), ["提炼这段", "fixture reply"])
+
+        chat.updateContext(ChatContext(scope: .document, sourceID: noteID, label: "新标题", content: "编辑后的正文"))
+        XCTAssertEqual(chat.messages.count, 2)
+        chat.updateContext(ChatContext(scope: .document, sourceID: UUID(), label: "另一篇", content: "不同资料"))
+        XCTAssertTrue(chat.messages.isEmpty)
     }
 }
