@@ -7,12 +7,16 @@ struct Workspace: View {
     var inspirationIsland: InspirationIsland? = nil
     var libraryActions: LibraryActions? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("editorZoom") private var editorZoom = 1.0
     @AppStorage("workspaceZoom") private var workspaceZoom = 1.0
+    @SceneStorage("showsLibrarySidebar") private var showsSidebar = true
     @State private var chat = ChatSession()
+    @State private var zoomRouting = WorkspaceZoomRouting()
     @State var groupID: UUID? = nil
     @State private var noteID: UUID?
     @State private var search = ""
+    @State private var requestsSearchFocus = false
     @State private var showChat = false
     @State private var selection = ""
     @State private var scope = NoteScope.document
@@ -54,6 +58,11 @@ struct Workspace: View {
         return ChatContext.make(scope: scope, note: note, selection: selection, group: scopedGroup, notes: notes)
     }
 
+    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { showsSidebar ? .all : .detailOnly },
+                set: { showsSidebar = $0 != .detailOnly })
+    }
+
     private func workspaceContent(context: ChatContext?) -> some View {
         VStack(spacing: 0) {
             if let issue = library.storageError {
@@ -66,69 +75,88 @@ struct Workspace: View {
                 .padding(10)
                 .background(Color.orange.opacity(0.15))
             }
-            HSplitView {
-                sidebar.frame(minWidth: workspaceScale.sidebarMinimumWidth, idealWidth: workspaceScale.sidebarIdealWidth,
-                              maxWidth: workspaceScale.sidebarMaximumWidth)
-                editorWorkspace(context: context)
-                    .frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity)
+            NavigationSplitView(columnVisibility: sidebarVisibility) {
+                sidebar
+                    .background {
+                        if showsSidebar {
+                            WorkspaceZoomRegion(target: .sidebar, routing: zoomRouting)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) { zoomFeedback(for: .sidebar) }
+                    .navigationSplitViewColumnWidth(min: workspaceScale.sidebarMinimumWidth,
+                                                    ideal: workspaceScale.sidebarIdealWidth,
+                                                    max: workspaceScale.sidebarMaximumWidth)
+            } detail: {
+                GeometryReader { geometry in
+                    editor(availableWidth: geometry.size.width)
+                }
+                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .navigationSplitViewStyle(.balanced)
+            .inspector(isPresented: $showChat) {
+                ChatPane(chat: chat, scope: $scope, context: context,
+                         canAppend: note != nil && canEditContent, isVisible: showChat,
+                         onClose: { showChat = false }, append: appendReply,
+                         openPromptSettings: { showSettings(.prompts) })
+                    .inspectorColumnWidth(min: 280, ideal: 326, max: 450)
             }
         }
-        .tint(.inkAccent)
+        .tint(.inkTint)
+        .focusedSceneValue(\.workspaceZoomRouting, zoomRouting)
+        .task(id: zoomRouting.feedback?.id) {
+            guard let id = zoomRouting.feedback?.id else { return }
+            do { try await Task.sleep(for: .seconds(1.25)) } catch { return }
+            if zoomRouting.feedback?.id == id { zoomRouting.feedback = nil }
+        }
     }
 
-    private func editorWorkspace(context: ChatContext?) -> some View {
-        GeometryReader { geometry in
-            let chatWidth = min(380, max(240, (geometry.size.width * 0.37).rounded()))
-            editor
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.trailing, showChat ? chatWidth : 0)
-                .overlay(alignment: .trailing) {
-                    ChatPane(chat: chat, scope: $scope, context: context,
-                             canAppend: note != nil && canEditContent, isVisible: showChat,
-                             onClose: { showChat = false }, append: appendReply)
-                        .frame(width: chatWidth)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1).allowsHitTesting(false)
-                        }
-                        .opacity(showChat ? 1 : 0)
-                        .offset(x: showChat || reduceMotion ? 0 : 14)
-                        .allowsHitTesting(showChat)
-                        .accessibilityHidden(!showChat)
-                        .animation(reduceMotion ? nil : WorkspaceMotion.panel, value: showChat)
-                }
-                .clipped()
+    private func zoomFeedback(for target: WorkspaceZoomTarget) -> some View {
+        ZStack {
+            if let feedback = zoomRouting.feedback, feedback.target == target {
+                Text("\(target.title) \(feedback.percent)%")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12)) }
+                    .padding(10)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("zoom-feedback")
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
         }
+        .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: zoomRouting.feedback?.target)
+        .allowsHitTesting(false)
     }
 
     private var workspaceWithFileActions: some View {
         let context = context
         return workspaceContent(context: context)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 8) {
-                    Button {
-                        showChat.toggle()
-                    } label: {
-                        Label("笔记对话", systemImage: showChat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                            .animation(reduceMotion ? nil : WorkspaceMotion.selection, value: showChat)
-                    }
-                    .buttonStyle(WorkspaceActionStyle(emphasis: showChat ? .selected : .quiet))
-                    .accessibilityIdentifier("toggle-chat")
-                    .accessibilityAddTraits(showChat ? .isSelected : [])
-                    .keyboardShortcut("j", modifiers: [.command, .shift])
-                    Button { create(library.template(for: groupID)) } label: {
-                        Label("新建", systemImage: "plus")
-                    }
-                    .buttonStyle(WorkspaceActionStyle(emphasis: .primary))
-                    .accessibilityLabel("新建文档")
-                    .accessibilityIdentifier("new-note")
-                    .help("新建文档（⌘N）")
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(!canCreateNote)
+            if !showsSidebar {
+                ToolbarItem(placement: .navigation) {
+                    Button("搜索文档", systemImage: "magnifyingglass") { focusLibrarySearch() }
+                        .help("搜索文档（⇧⌘F）")
+                        .accessibilityIdentifier("reveal-library-search")
                 }
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let note { documentToolbar(note) }
+                Button("笔记对话", systemImage: showChat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right") {
+                    showChat.toggle()
+                }
+                .help(showChat ? "关闭笔记对话（⇧⌘J）" : "打开笔记对话（⇧⌘J）")
+                .accessibilityIdentifier("toggle-chat")
+                .accessibilityAddTraits(showChat ? .isSelected : [])
+                .keyboardShortcut("j", modifiers: [.command, .shift])
+                Button("新建文档", systemImage: "square.and.pencil") {
+                    create(library.template(for: groupID))
+                }
+                .accessibilityIdentifier("new-note")
+                .help("新建文档（⌘N）")
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!canCreateNote)
             }
         }
         .onAppear {
@@ -263,9 +291,8 @@ struct Workspace: View {
             }
         }
         .padding(.horizontal, workspaceScale.points(10))
-        .padding(.top, workspaceScale.points(14))
+        .padding(.top, workspaceScale.points(10))
         .padding(.bottom, workspaceScale.points(8))
-        .background(Color.inkSidebar)
     }
 
     private var sidebarActions: some View {
@@ -285,18 +312,16 @@ struct Workspace: View {
             Button {
                 runMarkdownCleanup()
             } label: {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: "text.alignleft")
                     .font(.system(size: workspaceScale.points(13), weight: .medium))
-                    .frame(width: workspaceScale.points(26), height: workspaceScale.points(26))
-                    .background(Color.inkAccent.opacity(0.09), in: Circle())
-                    .contentShape(Circle())
+                    .frame(width: workspaceScale.controlSize, height: max(28, workspaceScale.points(30)))
             }
             .buttonStyle(WorkspaceAccessoryStyle())
             .disabled(cleanupTask != nil || library.isReadOnly || library.data.notes.isEmpty)
             .accessibilityLabel("整理 Markdown")
             .accessibilityIdentifier("format-markdown-library")
             .help("快速整理笔记库中的所有 Markdown 文档")
-            SettingsLink {
+            Button { showSettings(.display) } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: workspaceScale.points(14)))
                     .frame(width: workspaceScale.controlSize, height: max(28, workspaceScale.points(30)))
@@ -309,6 +334,20 @@ struct Workspace: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, workspaceScale.points(8))
+    }
+
+    private func showSettings(_ page: SettingsPage) {
+        libraryActions?.settingsPage = page
+        openSettings()
+    }
+
+    private func focusLibrarySearch() {
+        if showsSidebar {
+            searchFocused = true
+        } else {
+            requestsSearchFocus = true
+            showsSidebar = true
+        }
     }
 
     private var selectionActions: some View {
@@ -347,8 +386,18 @@ struct Workspace: View {
             TextField("搜索文档", text: Binding(get: { search }, set: updateSearch))
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
+                .onSubmit {
+                    guard let match = visibleNotes.first else { return }
+                    searchFocused = false
+                    showNote(match.id)
+                }
+                .onExitCommand {
+                    if search.isEmpty { searchFocused = false }
+                    else { updateSearch("") }
+                }
                 .accessibilityLabel("搜索文档")
                 .accessibilityIdentifier("note-search")
+                .help("搜索文档（⇧⌘F）")
             if !search.isEmpty {
                 Button { updateSearch("") } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 18, height: 18)
@@ -359,12 +408,19 @@ struct Workspace: View {
         }
         .font(.system(size: workspaceScale.points(13)))
         .padding(workspaceScale.points(8))
-        .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: workspaceScale.points(7)))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: workspaceScale.points(8)))
         .overlay {
             RoundedRectangle(cornerRadius: workspaceScale.points(7))
-                .strokeBorder(Color.inkAccent.opacity(searchFocused ? 0.58 : 0))
+                .strokeBorder(Color.inkTint.opacity(searchFocused ? 0.65 : 0.08))
         }
         .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: searchFocused)
+        .task(id: requestsSearchFocus) {
+            guard requestsSearchFocus else { return }
+            // The native sidebar attaches its focus scope during the reveal.
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            searchFocused = true
+            requestsSearchFocus = false
+        }
     }
 
     private var documentListHeader: some View {
@@ -452,7 +508,7 @@ struct Workspace: View {
                             .foregroundStyle(.secondary)
                             .fixedSize()
                     }
-                    Text(snippet(item))
+                    Text(item.sidebarPreview)
                         .font(.system(size: workspaceScale.points(11)))
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
@@ -517,76 +573,57 @@ struct Workspace: View {
         documentSelection = selection
     }
 
-    @ViewBuilder private var editor: some View {
+    @ViewBuilder private func documentToolbar(_ note: Note) -> some View {
+        Button("修改文档标题", systemImage: "pencil") { edit(note) }
+            .accessibilityIdentifier("edit-note")
+            .help("修改文档标题")
+            .disabled(!canEditContent)
+        Button("导出 Markdown", systemImage: "square.and.arrow.up") { exportMarkdown(note) }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .accessibilityIdentifier("export-markdown")
+            .help("导出当前文档（⇧⌘E）")
+        Menu {
+            Button("拷贝 Markdown", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(note.body, forType: .string)
+            }
+            Divider()
+            Button("删除文档…", systemImage: "trash") { notesToDelete = [note] }
+                .accessibilityIdentifier("delete-note")
+                .disabled(library.isReadOnly)
+        } label: {
+            Label("更多文档操作", systemImage: "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+        .accessibilityIdentifier("document-actions")
+        .help("更多文档操作")
+    }
+
+    @ViewBuilder private func editor(availableWidth: CGFloat) -> some View {
         if let note {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     if note.isInspiration {
                         Label(InspirationTimeline.groupName, systemImage: "lightbulb")
-                            .foregroundStyle(.secondary)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.inkTint)
                     }
-                    Spacer(minLength: 2)
-                    Button { edit(note) } label: {
-                        Label("改标题", systemImage: "pencil")
-                    }
-                    .buttonStyle(WorkspaceActionStyle(emphasis: titleFocused ? .selected : .quiet))
-                    .accessibilityLabel("修改文档标题")
-                    .accessibilityIdentifier("edit-note")
-                    .help("编辑标题，或点击正文直接修改；内容自动保存")
+                    TextField("未命名文档", text: Binding(
+                        get: { library.data.notes.first { $0.id == note.id }?.title ?? "" },
+                        set: { value in library.updateNote(note.id) { $0.title = value } }
+                    ))
+                    .font(.system(size: 34 * zoom, weight: .semibold, design: .serif))
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("文档标题")
+                    .accessibilityIdentifier("note-title")
+                    .focused($titleFocused)
                     .disabled(!canEditContent)
-                    .fixedSize()
-                    Button {
-                        exportMarkdown(note)
-                    } label: {
-                        Label("导出", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(WorkspaceActionStyle(emphasis: .quiet))
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-                    .accessibilityLabel("导出 Markdown")
-                    .accessibilityIdentifier("export-markdown")
-                    .help("导出 Markdown")
-                    .fixedSize()
-                    Menu {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(note.body, forType: .string)
-                        } label: {
-                            Label("拷贝 Markdown", systemImage: "doc.on.doc")
-                        }
-                        Divider()
-                        Button(role: .destructive) { notesToDelete = [note] } label: {
-                            Label("删除文档…", systemImage: "trash")
-                        }
-                        .accessibilityIdentifier("delete-note")
-                        .disabled(library.isReadOnly)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(minWidth: 22, minHeight: 28)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel("更多文档操作")
-                    .accessibilityIdentifier("document-actions")
-                    .help("更多文档操作")
                 }
-                .font(.caption)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 13)
-                Divider()
-                TextField("未命名文档", text: Binding(
-                    get: { library.data.notes.first { $0.id == note.id }?.title ?? "" },
-                    set: { value in library.updateNote(note.id) { $0.title = value } }
-                ))
-                .font(.system(size: 34 * zoom, weight: .semibold, design: .serif))
-                .textFieldStyle(.plain)
-                .accessibilityLabel("文档标题")
-                .accessibilityIdentifier("note-title")
-                .focused($titleFocused)
-                .disabled(!canEditContent)
-                .padding(.horizontal, 26)
-                .padding(.top, 28)
-                .padding(.bottom, 7)
+                .frame(maxWidth: 700 * zoom, alignment: .leading)
+                .padding(.horizontal, min(34 * zoom, availableWidth * 0.05))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 34)
+                .padding(.bottom, 8)
                 WysiwygEditor(
                     text: note.body,
                     editable: canEditContent,
@@ -607,7 +644,8 @@ struct Workspace: View {
                                               : library.storageError == nil ? "Markdown · 自动保存" : "Markdown · 未保存"))
                         .lineLimit(1)
                     Spacer()
-                    Text(selection.isEmpty ? "\(note.body.count) 字符" : "已选 \(selection.count) 字符")
+                    Text(selection.isEmpty ? "\(note.body.count.formatted()) 字符" : "已选 \(selection.count.formatted()) 字符")
+                        .monospacedDigit()
                         .lineLimit(1)
                 }
                 .font(.caption)
@@ -616,7 +654,11 @@ struct Workspace: View {
                 .padding(.vertical, 8)
             }
             .background(Color.inkPaper)
-
+            .background {
+                WorkspaceZoomRegion(target: .document, routing: zoomRouting)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottomTrailing) { zoomFeedback(for: .document) }
         } else {
             ContentUnavailableView {
                 if viewingInspiration {
@@ -643,6 +685,8 @@ struct Workspace: View {
 
     private func performLibraryAction(_ action: LibraryAction) {
         switch action {
+        case .searchDocuments:
+            focusLibrarySearch()
         case .newFromTemplate(let id):
             guard !library.isReadOnly, let template = library.templates.first(where: { $0.id == id }) else { return }
             if viewingInspiration { selectGroup(nil) }
@@ -732,13 +776,6 @@ struct Workspace: View {
         }
     }
 
-    private func snippet(_ item: Note) -> String {
-        if item.isInspiration, let latest = InspirationTimeline.latestPreview(in: item.body) { return latest }
-        let line = item.body.drop(while: \.isNewline).prefix { !$0.isNewline }
-        let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: "# \t"))
-        return clean.isEmpty ? "空白文档" : clean
-    }
-
     private func selectGroup(_ id: UUID?) {
         groupID = id
         search = ""
@@ -747,10 +784,8 @@ struct Workspace: View {
 
     private func updateSearch(_ value: String) {
         search = value
-        let matches = visibleNotes.map(\.id)
-        documentSelection?.restrict(to: Set(matches))
-        if noteID.map({ matches.contains($0) }) != true {
-            showNote(matches.first, keepingSelection: true)
+        if documentSelection != nil {
+            documentSelection?.restrict(to: Set(visibleNotes.map(\.id)))
         }
     }
 

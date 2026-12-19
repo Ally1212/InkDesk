@@ -11,7 +11,6 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
     private(set) var library: Library?
     private(set) var error: String?
     private(set) var metrics: DisplayBezelMetrics?
-    private(set) var captureDay = ""
     private(set) var showsSavedConfirmation = false
     private(set) var showsDrawer = false
     var draft = ""
@@ -20,6 +19,8 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
     private var closingDraft: String?
     var expanded: Bool { presentation != .collapsed }
     var isEditing: Bool { presentation == .editing }
+    var isPreviewing: Bool { presentation == .hovering }
+    var captureFocusRequest: Int? { isEditing ? transition : nil }
     var displayedDraft: String { isEditing ? draft : closingDraft ?? "" }
     var hasDraft: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @ObservationIgnored private var panel: InspirationPanel?
@@ -32,8 +33,11 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
     private(set) var pointerInside = false
     @ObservationIgnored private var hoverTask: Task<Void, Never>?
 
-    var compactSize: NSSize { metrics?.compactFrame().size ?? NSSize(width: 172, height: 26) }
-    var expandedSize: NSSize { metrics?.expandedFrame().size ?? DisplayBezelMetrics.defaultDrawerSize }
+    var compactSize: NSSize { metrics?.compactFrame().size ?? DisplayBezelMetrics.compactSize }
+    var expandedSize: NSSize {
+        metrics?.expandedFrame().size ?? NSSize(width: DisplayBezelMetrics.drawerWidth,
+                                                height: compactSize.height + DisplayBezelMetrics.composerHeight)
+    }
 
     func attach(to library: Library, showsPanel: Bool = true) {
         guard self.library !== library else { return }
@@ -81,6 +85,7 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
         hoverTask?.cancel()
         if expanded { presentation = .editing }
         else { expand(to: .editing) }
+        panel?.acceptsKeyboard = true
         panel?.makeKeyAndOrderFront(nil)
     }
 
@@ -91,7 +96,7 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
         guard (inside && presentation == .collapsed && library?.isReadOnly == false)
                 || (!inside && presentation == .hovering) else { return }
         hoverTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(inside ? 72 : 140)) }
+            do { try await Task.sleep(for: .milliseconds(inside ? 360 : 160)) }
             catch { return }
             guard let self, pointerInside == inside else { return }
             if inside, presentation == .collapsed {
@@ -106,7 +111,6 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
         transition += 1
         let retainsScreen = isClosing
         isClosing = false
-        captureDay = InspirationTimeline(timestamp: .now).day
         if let panel {
             if !retainsScreen, (next == .editing || currentScreen == nil),
                let screen = TopBezelGeometry.targetScreen() {
@@ -115,7 +119,7 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
                 if metrics != screenMetrics { metrics = screenMetrics }
             }
             if let metrics { setFrame(metrics.expandedFrame()) }
-            panel.acceptsKeyboard = true
+            panel.acceptsKeyboard = next == .editing
         }
         presentation = next
         showsSavedConfirmation = false
@@ -183,13 +187,6 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
         }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        if presentation == .hovering {
-            hoverTask?.cancel()
-            presentation = .editing
-        }
-    }
-
     func windowDidResignKey(_ notification: Notification) {
         if isEditing { finish() }
     }
@@ -237,9 +234,11 @@ final class InspirationIsland: NSObject, NSWindowDelegate {
     }
 
     private func pointerMoved(to pointer: NSPoint) {
-        guard let panel, !isEditing else { return }
-        if presentation == .hovering {
-            pointerEntered(panel.frame.insetBy(dx: -12, dy: -12).contains(pointer))
+        guard panel != nil, !isEditing else { return }
+        if presentation == .hovering, let metrics {
+            let compact = metrics.compactFrame()
+            let hitFrame = pointer.y >= compact.minY ? compact : metrics.expandedFrame()
+            pointerEntered(hitFrame.insetBy(dx: -8, dy: -4).contains(pointer))
             return
         }
         if !isClosing, metrics?.screenFrame.contains(pointer) != true,
@@ -327,8 +326,6 @@ private final class InspirationHostingView<Content: View>: NSHostingView<Content
 struct InspirationIslandView: View {
     let island: InspirationIsland
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var emphasized: Bool { island.pointerInside || island.expanded }
-
     var body: some View {
         CenteredIslandCanvas(size: island.expandedSize) { canvas }
         .foregroundStyle(.white)
@@ -340,16 +337,15 @@ struct InspirationIslandView: View {
         let silhouette = IslandSilhouette(progress: island.showsDrawer ? 1 : 0,
                                           compactSize: island.compactSize, expandedSize: island.expandedSize)
         return ZStack(alignment: .top) {
-            Color(red: 0.037, green: 0.055, blue: 0.060)
-            RadialGradient(colors: [islandMint.opacity(0.15), .clear],
-                           center: .top, startRadius: 2, endRadius: 180)
-                .opacity(emphasized ? 1 : 0.28)
-                .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: emphasized)
-                .allowsHitTesting(false)
+            Color.black
             InspirationComposer(island: island)
                 .frame(height: island.expandedSize.height - island.compactSize.height)
+                .background {
+                    LinearGradient(colors: [.clear, Color(red: 0.071, green: 0.085, blue: 0.081)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 .opacity(island.showsDrawer ? 1 : 0)
-                .offset(y: island.compactSize.height - (island.showsDrawer || reduceMotion ? 0 : 4))
+                .offset(y: island.compactSize.height - (island.showsDrawer || reduceMotion ? 0 : 7))
                 .allowsHitTesting(island.expanded)
                 .accessibilityHidden(!island.expanded)
             Button(action: island.open) { compactBar }
@@ -357,14 +353,10 @@ struct InspirationIslandView: View {
                 .accessibilityLabel("记灵感")
                 .accessibilityValue(island.showsSavedConfirmation ? "已归档" : "")
                 .accessibilityIdentifier("inspiration-island")
-                .accessibilityHint("悬停自动展开，点击开始写")
+                .accessibilityHint("点击开始写，停留可预览")
                 .frame(width: island.compactSize.width, height: island.compactSize.height)
         }
         .frame(width: island.expandedSize.width, height: island.expandedSize.height, alignment: .top)
-        .overlay {
-            silhouette.strokeBorder(.white.opacity(0.14), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
         .clipShape(silhouette)
         .contentShape(silhouette)
     }
@@ -376,25 +368,29 @@ struct InspirationIslandView: View {
                 let earWidth = (island.compactSize.width - metrics.cameraHousingSize.width) / 2
                 compactIcon(saved: saved).frame(width: earWidth)
                 Color.clear.frame(width: metrics.cameraHousingSize.width)
-                Text(saved ? "已归档" : "灵感").frame(width: earWidth)
+                if saved {
+                    Image(systemName: "checkmark").foregroundStyle(islandMint).frame(width: earWidth)
+                } else {
+                    Text("速记").frame(width: earWidth)
+                }
             } else {
                 HStack(spacing: 7) {
                     compactIcon(saved: saved)
-                    Text(saved ? "已归档" : "灵感速记")
+                    Text(saved ? "已归档" : "速记")
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(saved || emphasized ? Color.white : Color.white.opacity(0.84))
-        .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: emphasized)
+        .foregroundStyle(island.pointerInside || island.expanded ? Color.white : Color.white.opacity(0.75))
+        .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: island.pointerInside)
         .animation(reduceMotion ? nil : WorkspaceMotion.selection, value: saved)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
     }
 
     private func compactIcon(saved: Bool) -> some View {
-        Image(systemName: saved ? "checkmark" : "sparkle")
+        Image(systemName: saved && island.metrics?.hasCameraHousing != true ? "checkmark" : "sparkle")
             .foregroundStyle(islandMint)
             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
     }
@@ -415,31 +411,67 @@ struct CenteredIslandCanvas: Layout {
     }
 }
 
-struct IslandSilhouette: InsettableShape {
+struct IslandSilhouette: Shape {
     var progress: CGFloat
     let compactSize: CGSize
     let expandedSize: CGSize
-    var insetAmount: CGFloat = 0
 
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
 
-    func inset(by amount: CGFloat) -> Self {
-        var copy = self
-        copy.insetAmount += amount
-        return copy
-    }
-
     func path(in rect: CGRect) -> Path {
         let expansion = min(max(progress, 0), 1)
-        let spread = expansion * (1.38 - 0.38 * expansion)
-        let width = compactSize.width + (expandedSize.width - compactSize.width) * spread
-        let height = compactSize.height + (expandedSize.height - compactSize.height) * expansion
-        let bounds = CGRect(x: rect.midX - width / 2, y: rect.minY, width: width, height: height)
-        return DrawerSilhouetteShape(topCornerRadius: 12 * expansion, bottomCornerRadius: 10 + 15 * expansion)
-            .inset(by: insetAmount).path(in: bounds)
+        let top = rect.minY
+        let seam = top + compactSize.height
+        let lip = min(5, compactSize.height / 4)
+        if expansion == 0 {
+            let bar = CGRect(x: rect.midX - compactSize.width / 2, y: top,
+                             width: compactSize.width, height: compactSize.height)
+            return DrawerSilhouetteShape(topCornerRadius: lip, bottomCornerRadius: 8).path(in: bar)
+        }
+        let revealedHeight = (expandedSize.height - compactSize.height) * expansion
+        let shoulder = min(15 * expansion, revealedHeight / 3)
+        let bottom = seam + revealedHeight
+        let center = rect.midX
+        let right = center + compactSize.width / 2
+        let left = center - compactSize.width / 2
+        let spread = (expandedSize.width - compactSize.width) * expansion / 2
+        let neckInset = min(8, compactSize.height - lip) * (1 - expansion)
+        let rightNeck = right - lip - neckInset
+        let leftNeck = left + lip + neckInset
+        let bodyRight = rightNeck + spread
+        let bodyLeft = leftNeck - spread
+        let corner = min(21, revealedHeight - shoulder)
+
+        var path = Path()
+        path.move(to: CGPoint(x: left, y: top))
+        path.addLine(to: CGPoint(x: right, y: top))
+        path.addQuadCurve(to: CGPoint(x: right - lip, y: top + lip),
+                          control: CGPoint(x: right - lip, y: top))
+        path.addLine(to: CGPoint(x: right - lip, y: seam - neckInset))
+        path.addQuadCurve(to: CGPoint(x: rightNeck, y: seam), control: CGPoint(x: right - lip, y: seam))
+        path.addCurve(to: CGPoint(x: bodyRight, y: seam + shoulder),
+                      control1: CGPoint(x: rightNeck, y: seam + shoulder * 0.65),
+                      control2: CGPoint(x: bodyRight, y: seam))
+        path.addLine(to: CGPoint(x: bodyRight, y: bottom - corner))
+        path.addQuadCurve(to: CGPoint(x: bodyRight - corner, y: bottom),
+                          control: CGPoint(x: bodyRight, y: bottom))
+        path.addLine(to: CGPoint(x: bodyLeft + corner, y: bottom))
+        path.addQuadCurve(to: CGPoint(x: bodyLeft, y: bottom - corner),
+                          control: CGPoint(x: bodyLeft, y: bottom))
+        path.addLine(to: CGPoint(x: bodyLeft, y: seam + shoulder))
+        path.addCurve(to: CGPoint(x: leftNeck, y: seam),
+                      control1: CGPoint(x: bodyLeft, y: seam),
+                      control2: CGPoint(x: leftNeck, y: seam + shoulder * 0.65))
+        path.addQuadCurve(to: CGPoint(x: left + lip, y: seam - neckInset),
+                          control: CGPoint(x: left + lip, y: seam))
+        path.addLine(to: CGPoint(x: left + lip, y: top + lip))
+        path.addQuadCurve(to: CGPoint(x: left, y: top),
+                          control: CGPoint(x: left + lip, y: top))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -466,31 +498,41 @@ private struct InspirationComposer: View {
     let island: InspirationIsland
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("随手记下").font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Text(island.captureDay)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.61))
-            }
-            InspirationInput(text: island.displayedDraft, active: island.expanded,
-                             wantsFocus: island.isEditing) { island.draft = $0 }
-                .background(.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 11))
-                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(islandMint.opacity(0.30)) }
-                .clipShape(RoundedRectangle(cornerRadius: 11))
+        VStack(alignment: .leading, spacing: 6) {
+            InspirationInput(text: island.displayedDraft, active: island.isEditing,
+                             focusRequest: island.captureFocusRequest) { island.draft = $0 }
+                .overlay {
+                    if island.isPreviewing {
+                        Button(action: island.open) {
+                            Color.clear.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("开始记灵感")
+                        .accessibilityIdentifier("begin-inspiration")
+                    }
+                }
+                .padding(.horizontal, -6)
+                .layoutPriority(1)
+            Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
             HStack(spacing: 7) {
                 if let error = island.error {
-                    Text(error)
-                        .foregroundStyle(.red)
-                        .font(.caption)
+                    Label("归档失败，草稿已保留", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(Color(red: 1, green: 0.66, blue: 0.60))
+                        .font(.system(size: 11))
                         .lineLimit(2)
                         .help(error)
                 } else {
-                    Text("esc").font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .padding(.horizontal, 4).padding(.vertical, 2)
-                        .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
-                    Text("收起草稿").font(.system(size: 11))
+                    Button { island.dismiss() } label: {
+                        HStack(spacing: 6) {
+                            Text("esc").font(.system(size: 10, weight: .medium, design: .monospaced))
+                            Text("收起").font(.system(size: 11))
+                        }
+                        .padding(.trailing, 8)
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("收起并保留草稿")
                 }
                 Spacer()
                 Button { island.finish() } label: {
@@ -499,25 +541,25 @@ private struct InspirationComposer: View {
                         Image(systemName: "return").font(.system(size: 10, weight: .semibold))
                     }
                     .padding(.horizontal, 13)
-                    .frame(height: 29)
+                    .frame(height: 28)
                 }
                 .buttonStyle(IslandActionStyle())
-                .disabled(!island.isEditing)
+                .disabled(!island.isEditing || !island.hasDraft)
                 .help("回车保存并收起，Shift＋回车换行")
                 .accessibilityIdentifier("finish-inspiration")
             }
             .foregroundStyle(.white.opacity(0.63))
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 7)
-        .padding(.bottom, 13)
+        .padding(.horizontal, 23)
+        .padding(.top, 15)
+        .padding(.bottom, 12)
     }
 }
 
 private struct InspirationInput: NSViewRepresentable {
     let text: String
     let active: Bool
-    let wantsFocus: Bool
+    let focusRequest: Int?
     let onChange: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -535,7 +577,7 @@ private struct InspirationInput: NSViewRepresentable {
         input.isRichText = false
         input.allowsUndo = true
         input.drawsBackground = false
-        input.font = .systemFont(ofSize: 13)
+        input.font = .systemFont(ofSize: 15)
         input.textColor = .white
         input.insertionPointColor = .white
         input.textContainerInset = NSSize(width: 10, height: 8)
@@ -563,9 +605,7 @@ private struct InspirationInput: NSViewRepresentable {
         }
         if input.isEditable != active { input.isEditable = active }
         if input.isSelectable != active { input.isSelectable = active }
-        if wantsFocus, let window = input.window, window.isKeyWindow, window.firstResponder !== input {
-            window.makeFirstResponder(input)
-        }
+        input.focusRequest = focusRequest
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -587,9 +627,27 @@ private struct InspirationInput: NSViewRepresentable {
 }
 
 private final class InspirationTextView: NSTextView {
-    static let placeholder = "想到什么，记下来…"
+    static let placeholder = "记下一条灵感…"
+
+    var focusRequest: Int? {
+        didSet {
+            if focusRequest != nil && focusRequest != oldValue { focusForCapture() }
+        }
+    }
 
     override var needsPanelToBecomeKey: Bool { isEditable }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isEditable }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if focusRequest != nil { focusForCapture() }
+    }
+
+    private func focusForCapture() {
+        guard let window, window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

@@ -1,4 +1,102 @@
+import AppKit
 import SwiftUI
+
+enum WorkspaceZoomTarget: Equatable {
+    case sidebar, document
+
+    var title: String { self == .sidebar ? "侧栏" : "文档" }
+}
+
+@MainActor @Observable
+final class WorkspaceZoomRouting {
+    struct Feedback {
+        let id = UUID()
+        let target: WorkspaceZoomTarget
+        let percent: Int
+    }
+
+    @ObservationIgnored weak var sidebar: NSView?
+    @ObservationIgnored weak var document: NSView?
+    var feedback: Feedback?
+
+    static func target(pointer: CGPoint, sidebar: CGRect?, document: CGRect?,
+                       workspace: CGRect, fallback: WorkspaceZoomTarget?) -> WorkspaceZoomTarget? {
+        if sidebar?.contains(pointer) == true { return .sidebar }
+        if document?.contains(pointer) == true { return .document }
+        return workspace.contains(pointer) ? nil : fallback
+    }
+
+    func target(at pointer: CGPoint) -> WorkspaceZoomTarget? {
+        guard let window = document?.window ?? sidebar?.window, window.attachedSheet == nil else { return nil }
+        let sidebarFrame = frame(of: sidebar, in: window)
+        let documentFrame = frame(of: document, in: window)
+        let focusedFrame = frame(of: window.firstResponder as? NSView, in: window)
+        let sidebarFocused = focusedFrame.map { sidebarFrame?.contains($0) == true } ?? false
+        let fallback: WorkspaceZoomTarget = sidebarFocused || documentFrame == nil ? .sidebar : .document
+        return Self.target(pointer: pointer, sidebar: sidebarFrame, document: documentFrame,
+                           workspace: window.frame, fallback: fallback)
+    }
+
+    private func frame(of view: NSView?, in window: NSWindow) -> CGRect? {
+        guard let view, view.window === window else { return nil }
+        let visible = view.bounds.intersection(view.visibleRect)
+        guard !visible.isEmpty else { return nil }
+        return window.convertToScreen(view.convert(visible, to: nil))
+    }
+}
+
+struct WorkspaceZoomRegion: NSViewRepresentable {
+    let target: WorkspaceZoomTarget
+    let routing: WorkspaceZoomRouting
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        switch target {
+        case .sidebar: routing.sidebar = view
+        case .document: routing.document = view
+        }
+    }
+}
+
+private struct WorkspaceZoomRoutingKey: FocusedValueKey {
+    typealias Value = WorkspaceZoomRouting
+}
+
+extension FocusedValues {
+    var workspaceZoomRouting: WorkspaceZoomRouting? {
+        get { self[WorkspaceZoomRoutingKey.self] }
+        set { self[WorkspaceZoomRoutingKey.self] = newValue }
+    }
+}
+
+struct WorkspaceZoomCommands: Commands {
+    @FocusedValue(\.workspaceZoomRouting) private var routing
+    @AppStorage("editorZoom") private var editorZoom = 1.0
+    @AppStorage("workspaceZoom") private var sidebarZoom = 1.0
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("放大当前区域") { change(by: 0.1) }.keyboardShortcut("+", modifiers: .command)
+            Button("缩小当前区域") { change(by: -0.1) }.keyboardShortcut("-", modifiers: .command)
+            Button("恢复当前区域为 100%") { change(by: nil) }.keyboardShortcut("0", modifiers: .command)
+        }
+    }
+
+    private func change(by step: Double?) {
+        guard let routing, let target = routing.target(at: NSEvent.mouseLocation) else { return }
+        let zoom: Double
+        switch target {
+        case .sidebar:
+            zoom = step.map { WorkspaceScale(zoom: sidebarZoom).stepped(by: $0) } ?? 1
+            sidebarZoom = zoom
+        case .document:
+            zoom = step.map { EditorZoom.stepped(editorZoom, by: $0) } ?? 1
+            editorZoom = zoom
+        }
+        routing.feedback = .init(target: target, percent: Int((zoom * 100).rounded()))
+    }
+}
 
 struct WorkspaceScale {
     static let range = 0.8...1.5
@@ -54,7 +152,6 @@ struct WorkspaceActionStyle: ButtonStyle {
 struct WorkspacePickerLabel: View {
     let title: String
     let icon: String?
-    var expanded = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -64,13 +161,12 @@ struct WorkspacePickerLabel: View {
             Text(title).lineLimit(1).truncationMode(.tail)
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
-                .rotationEffect(.degrees(expanded ? 180 : 0))
                 .foregroundStyle(.secondary)
         }
         .font(.system(size: 11, weight: .medium))
         .padding(.horizontal, 9)
         .frame(minHeight: 28)
-        .background(Color.primary.opacity(expanded ? 0.09 : 0.045),
+        .background(Color.primary.opacity(0.045),
                     in: RoundedRectangle(cornerRadius: 7))
         .contentShape(RoundedRectangle(cornerRadius: 7))
     }
@@ -93,13 +189,6 @@ struct WorkspaceChoicePanel<Content: View>: View {
         }
         .padding(9)
         .frame(width: width, alignment: .leading)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color(nsColor: .separatorColor))
-                .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.13), radius: 12, x: 0, y: 5)
     }
 }
 

@@ -7,12 +7,12 @@ final class InspirationBezelTests: XCTestCase {
     func testNotchedDisplayKeepsTheCameraAreaInsideTheCompactStrip() {
         let metrics = DisplayBezelMetrics(screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982),
                                            visibleFrame: NSRect(x: 0, y: 25, width: 1512, height: 923),
-                                           cameraHousingSize: NSSize(width: 184, height: 34), hasCameraHousing: true)
+                                           cameraHousingSize: NSSize(width: 185, height: 34), hasCameraHousing: true)
         let frame = metrics.compactFrame()
         XCTAssertEqual(frame.maxY, metrics.screenFrame.maxY)
         XCTAssertEqual(frame.midX, metrics.screenFrame.midX)
         XCTAssertEqual(frame.height, 34)
-        XCTAssertGreaterThanOrEqual(frame.width - metrics.cameraHousingSize.width, 104)
+        XCTAssertEqual(frame.width - metrics.cameraHousingSize.width, 68)
     }
 
     func testNonNotchedSecondaryDisplayUsesItsOwnCoordinatesAndMenuBar() {
@@ -20,7 +20,7 @@ final class InspirationBezelTests: XCTestCase {
                                            visibleFrame: NSRect(x: -1920, y: 205, width: 1920, height: 1031),
                                            cameraHousingSize: .zero, hasCameraHousing: false)
         XCTAssertEqual(metrics.menuBarHeight, 24)
-        XCTAssertEqual(metrics.compactFrame(), NSRect(x: -1046, y: 1236, width: 172, height: 24))
+        XCTAssertEqual(metrics.compactFrame(), NSRect(x: -1016, y: 1236, width: 112, height: 24))
         XCTAssertEqual(metrics.expandedFrame().maxY, 1260)
         XCTAssertEqual(metrics.expandedFrame().midX, -960)
     }
@@ -31,7 +31,7 @@ final class InspirationBezelTests: XCTestCase {
                                            cameraHousingSize: .zero, hasCameraHousing: false)
         XCTAssertEqual(metrics.compactHeight, 26)
         XCTAssertTrue(metrics.screenFrame.contains(metrics.expandedFrame()))
-        XCTAssertEqual(metrics.expandedFrame().size, NSSize(width: 380, height: 165))
+        XCTAssertEqual(metrics.expandedFrame().size, NSSize(width: 352, height: 154))
     }
 
     func testDrawerSilhouetteRetainsItsFullBoundsWhileAnimating() {
@@ -41,25 +41,29 @@ final class InspirationBezelTests: XCTestCase {
         XCTAssertEqual(shape.inset(by: 1).path(in: frame).boundingRect, frame.insetBy(dx: 1, dy: 1))
     }
 
-    func testIslandSilhouetteExpandsEquallyAroundTheTopCenter() {
-        let canvas = CGRect(x: 0, y: 0, width: 416, height: 196)
-        let compact = CGSize(width: 172, height: 30)
-        var previousWidth: CGFloat = 0
-        var previousHeight: CGFloat = 0
-        for step in 0...30 {
-            let progress = CGFloat(step) / 30
-            let bounds = IslandSilhouette(progress: progress, compactSize: compact,
-                                           expandedSize: canvas.size).path(in: canvas).boundingRect
-            XCTAssertEqual(bounds.minY, canvas.minY)
-            XCTAssertEqual(bounds.midX, canvas.midX, accuracy: 0.001)
-            XCTAssertEqual(canvas.midX - bounds.minX, bounds.maxX - canvas.midX, accuracy: 0.001)
-            XCTAssertGreaterThan(bounds.width, previousWidth)
-            XCTAssertGreaterThan(bounds.height, previousHeight)
-            previousWidth = bounds.width
-            previousHeight = bounds.height
+    func testIslandSilhouetteKeepsTheTopNarrowDuringExpansion() {
+        for compact in [CGSize(width: 112, height: 26), CGSize(width: 252, height: 34)] {
+            let canvas = CGRect(x: 0, y: 0, width: 352, height: compact.height + 128)
+            var previousHeight: CGFloat = 0
+            for step in 0...30 {
+                let progress = CGFloat(step) / 30
+                let path = IslandSilhouette(progress: progress, compactSize: compact,
+                                            expandedSize: canvas.size).path(in: canvas)
+                let bounds = path.boundingRect
+                XCTAssertEqual(bounds.minY, canvas.minY)
+                XCTAssertEqual(bounds.midX, canvas.midX, accuracy: 0.001)
+                XCTAssertGreaterThan(bounds.height, previousHeight)
+                let topRight = canvas.midX + compact.width / 2
+                XCTAssertTrue(path.contains(CGPoint(x: topRight - 8, y: 8)))
+                XCTAssertFalse(path.contains(CGPoint(x: topRight + 2, y: compact.height - 1)))
+                XCTAssertFalse(path.contains(CGPoint(x: canvas.midX * 2 - topRight - 2, y: 8)))
+                previousHeight = bounds.height
+            }
+            let open = IslandSilhouette(progress: 1, compactSize: compact,
+                                        expandedSize: canvas.size).path(in: canvas)
+            XCTAssertEqual(previousHeight, canvas.height, accuracy: 0.001)
+            XCTAssertTrue(open.contains(CGPoint(x: canvas.maxX - 12, y: compact.height + 32)))
         }
-        XCTAssertEqual(previousWidth, canvas.width, accuracy: 0.001)
-        XCTAssertEqual(previousHeight, canvas.height, accuracy: 0.001)
     }
 
     @MainActor
@@ -70,12 +74,12 @@ final class InspirationBezelTests: XCTestCase {
         island.attach(to: Library(location: location), showsPanel: false)
 
         island.pointerEntered(true)
-        island.pointerEntered(false)
-        try await Task.sleep(for: .milliseconds(110))
+        try await Task.sleep(for: .milliseconds(180))
         XCTAssertFalse(island.expanded)
+        island.pointerEntered(false)
 
         island.pointerEntered(true)
-        for _ in 0..<30 where !island.showsDrawer {
+        for _ in 0..<60 where !island.showsDrawer {
             try await Task.sleep(for: .milliseconds(15))
         }
         XCTAssertTrue(island.showsDrawer)
@@ -165,6 +169,7 @@ final class InspirationBezelTests: XCTestCase {
         defer { window.close() }
         view.layoutSubtreeIfNeeded()
         let input = try XCTUnwrap(textEditors(in: view).first)
+        XCTAssertTrue(window.firstResponder === input)
         input.insertText("新的灵感", replacementRange: NSRange(location: 0, length: 0))
         XCTAssertEqual(island.draft, "新的灵感")
 
@@ -172,6 +177,7 @@ final class InspirationBezelTests: XCTestCase {
         island.open()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
         XCTAssertTrue(textEditors(in: view).first === input)
+        XCTAssertTrue(window.firstResponder === input)
         XCTAssertTrue(island.draft.isEmpty)
         XCTAssertTrue(input.string.isEmpty)
         XCTAssertFalse(input.undoManager?.canUndo ?? true)

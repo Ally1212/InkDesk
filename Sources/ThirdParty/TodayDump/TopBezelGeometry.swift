@@ -2,7 +2,9 @@ import AppKit
 import CoreGraphics
 
 struct DisplayBezelMetrics: Equatable {
-    static let defaultDrawerSize = NSSize(width: 416, height: 196)
+    static let compactSize = NSSize(width: 112, height: 26)
+    static let drawerWidth: CGFloat = 352
+    static let composerHeight: CGFloat = 128
 
     let screenFrame: NSRect
     let visibleFrame: NSRect
@@ -16,23 +18,23 @@ struct DisplayBezelMetrics: Equatable {
     }
 
     var compactWidth: CGFloat {
-        hasCameraHousing ? max(cameraHousingSize.width + 104, 284) : 172
+        hasCameraHousing ? min(cameraHousingSize.width + 68, screenFrame.width) : Self.compactSize.width
     }
 
     var compactHeight: CGFloat {
-        hasCameraHousing ? max(cameraHousingSize.height, menuBarHeight) : menuBarHeight
+        hasCameraHousing ? cameraHousingSize.height : menuBarHeight
     }
 
     func compactFrame() -> NSRect {
-        NSRect(x: round(screenFrame.midX - compactWidth / 2), y: round(screenFrame.maxY - compactHeight),
-               width: round(compactWidth), height: round(compactHeight))
+        NSRect(x: screenFrame.midX - compactWidth / 2, y: screenFrame.maxY - compactHeight,
+               width: compactWidth, height: compactHeight)
     }
 
     func expandedFrame() -> NSRect {
-        let width = max(compactWidth, min(Self.defaultDrawerSize.width, screenFrame.width - 40))
-        let height = max(compactHeight, min(Self.defaultDrawerSize.height, screenFrame.height - 40))
-        return NSRect(x: round(screenFrame.midX - width / 2), y: round(screenFrame.maxY - height),
-                      width: round(width), height: round(height))
+        let width = max(compactWidth, min(Self.drawerWidth, screenFrame.width - 24))
+        let height = max(compactHeight, min(compactHeight + Self.composerHeight, screenFrame.height - 16))
+        return NSRect(x: screenFrame.midX - width / 2, y: screenFrame.maxY - height,
+                      width: width, height: height)
     }
 
 }

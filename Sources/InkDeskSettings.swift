@@ -1,29 +1,96 @@
 import SwiftUI
 
 enum LibraryAction: Equatable {
-    case newFromTemplate(String), diary, importMarkdown, manageTemplates
+    case searchDocuments, newFromTemplate(String), diary, importMarkdown, manageTemplates
     case selectGroup(UUID), newGroup, editGroup(UUID), exportGroup(UUID)
 }
 
 @MainActor @Observable
 final class LibraryActions {
     var pending: LibraryAction?
+    var settingsPage = SettingsPage.display
+}
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case display, library, prompts
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .display: "外观"
+        case .library: "笔记库"
+        case .prompts: "提示词"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .display: "textformat.size"
+        case .library: "books.vertical"
+        case .prompts: "text.bubble"
+        }
+    }
 }
 
 struct InkDeskSettings: View {
     let island: InspirationIsland
     let libraryActions: LibraryActions
+    @State private var windowTitle = SettingsWindowTitle()
 
     var body: some View {
-        TabView {
-            DisplaySettings()
-                .tabItem { Label("外观", systemImage: "textformat.size") }
-            LibrarySettings(library: island.library, actions: libraryActions)
-                .tabItem { Label("笔记库", systemImage: "books.vertical") }
-            PromptSettings()
-                .tabItem { Label("提示词", systemImage: "text.bubble") }
+        HStack(spacing: 0) {
+            navigation
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(libraryActions.settingsPage == .display ? "显示与缩放" : libraryActions.settingsPage.title)
+                    .font(.system(size: 22, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 21)
+                    .padding(.bottom, 8)
+                switch libraryActions.settingsPage {
+                case .display: DisplaySettings()
+                case .library: LibrarySettings(library: island.library, actions: libraryActions)
+                case .prompts: PromptSettings()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .scrollContentBackground(.hidden)
+            .background(Color.inkPaper)
         }
-        .frame(width: 580, height: 440)
+        .frame(width: 720, height: 460)
+        .background(WindowAnchor(view: windowTitle))
+        .tint(.inkTint)
+    }
+
+    private var navigation: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(SettingsPage.allCases) { page in
+                let selected = page == libraryActions.settingsPage
+                Button { libraryActions.settingsPage = page } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: page.icon)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 17)
+                            .accessibilityHidden(true)
+                        Text(page.title).fontWeight(selected ? .semibold : .regular)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 34)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(InkRowStyle(selected: selected, radius: 8))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("settings-page-\(page.rawValue)")
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 10)
+        .padding(.top, 18)
+        .frame(width: 151)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.inkSidebar)
     }
 }
 
@@ -33,29 +100,41 @@ private struct DisplaySettings: View {
 
     var body: some View {
         Form {
-            Section("显示") {
-                zoomRow("侧栏", icon: "sidebar.left", value: $workspaceZoom, range: WorkspaceScale.range, id: "workspace-zoom")
-                zoomRow("文档", icon: "doc.text", value: $editorZoom, range: EditorZoom.range, id: "editor-zoom")
-                LabeledContent {
-                    Text("⌘+  /  ⌘−  /  ⌘0").monospaced().foregroundStyle(.secondary)
-                } label: {
-                    Label("文档缩放快捷键", systemImage: "keyboard")
+            Section {
+                zoomRow("侧栏", detail: "导航、搜索和文档列表", icon: "sidebar.left",
+                        value: $workspaceZoom, range: WorkspaceScale.range, id: "workspace-zoom")
+                zoomRow("文档", detail: "标题和正文", icon: "doc.text",
+                        value: $editorZoom, range: EditorZoom.range, id: "editor-zoom")
+            } footer: {
+                Text("比例会记住，只影响显示。")
+            }
+            Section {
+                LabeledContent("放大或缩小") {
+                    Text("⌘+ / ⌘−").monospaced().foregroundStyle(.secondary)
                 }
+                LabeledContent("恢复为 100%") {
+                    Text("⌘0").monospaced().foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("快捷键")
+            } footer: {
+                Text("将鼠标移到侧栏或文档，再按快捷键。")
             }
         }
         .formStyle(.grouped)
     }
 
-    private func zoomRow(_ title: String, icon: String, value: Binding<Double>, range: ClosedRange<Double>, id: String) -> some View {
+    private func zoomRow(_ title: String, detail: String, icon: String, value: Binding<Double>,
+                         range: ClosedRange<Double>, id: String) -> some View {
         let zoom = Binding(
             get: {
                 let current = value.wrappedValue
                 return current.isFinite ? min(max(current, range.lowerBound), range.upperBound) : 1
             },
-            set: { value.wrappedValue = $0 }
+            set: { value.wrappedValue = ($0 * 20).rounded() / 20 }
         )
         return LabeledContent {
-            Slider(value: zoom, in: range, step: 0.05)
+            Slider(value: zoom, in: range)
                 .accessibilityLabel("\(title)缩放")
                 .accessibilityIdentifier(id)
                 .frame(width: 150)
@@ -65,9 +144,17 @@ private struct DisplaySettings: View {
                 .accessibilityIdentifier("\(id)-percent")
             Button("重置") { value.wrappedValue = 1 }
                 .disabled(zoom.wrappedValue == 1)
+                .accessibilityLabel("恢复\(title)为 100%")
                 .accessibilityIdentifier("\(id)-reset")
         } label: {
-            Label(title, systemImage: icon)
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).fontWeight(.medium)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: icon).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -166,6 +253,13 @@ private struct WindowAnchor: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+private final class SettingsWindowTitle: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.title = "文页设置"
+    }
+}
+
 private struct PromptSettings: View {
     @AppStorage(ChatPrompt.defaultsKey) private var promptData = Data()
     @State private var draft: ChatPrompt?
@@ -242,14 +336,17 @@ private struct PromptEditor: View {
             Text(isEditing ? "编辑提示词" : "新增提示词")
                 .font(.title3.weight(.semibold))
             TextField("名称", text: $prompt.title, prompt: Text("例如：整理会议纪要"))
+                .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("prompt-title")
             VStack(alignment: .leading, spacing: 6) {
                 Text("发送到草稿的内容").font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $prompt.text)
                     .font(.body)
                     .frame(minHeight: 124)
-                    .padding(6)
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+                    .scrollContentBackground(.hidden)
+                    .padding(7)
+                    .background(Color.inkPaper, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
                     .accessibilityLabel("提示词内容")
                     .accessibilityIdentifier("prompt-text")
             }

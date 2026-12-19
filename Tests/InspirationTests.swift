@@ -59,7 +59,7 @@ final class InspirationTests: XCTestCase {
         island.attach(to: library, showsPanel: false)
         island.draft = "留待续写"
         island.pointerEntered(true)
-        try await Task.sleep(for: .milliseconds(220))
+        try await Task.sleep(for: .milliseconds(470))
         XCTAssertTrue(island.expanded)
         XCTAssertFalse(island.isEditing)
         island.pointerEntered(false)
@@ -68,7 +68,7 @@ final class InspirationTests: XCTestCase {
         XCTAssertTrue(library.notes(in: InspirationTimeline.groupID).isEmpty)
 
         island.pointerEntered(true)
-        try await Task.sleep(for: .milliseconds(220))
+        try await Task.sleep(for: .milliseconds(470))
         island.open()
         island.pointerEntered(false)
         try await Task.sleep(for: .milliseconds(250))
@@ -111,6 +111,8 @@ final class InspirationTests: XCTestCase {
         let body = try XCTUnwrap(notes.first).body
         XCTAssertTrue(body.contains("> 先写半句，再补完整"))
         XCTAssertEqual(InspirationTimeline.latestPreview(in: body), "先写半句，再补完整")
+        let spaced = body.replacingOccurrences(of: "> 先写", with: "> <br />\n> 先写")
+        XCTAssertEqual(InspirationTimeline.latestPreview(in: spaced), "先写半句，再补完整")
     }
 
     @MainActor

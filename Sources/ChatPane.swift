@@ -9,17 +9,13 @@ struct ChatPane: View {
     let isVisible: Bool
     let onClose: () -> Void
     let append: (String) -> Void
+    let openPromptSettings: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ChatPrompt.defaultsKey) private var promptData = Data()
-    private enum OpenPanel: Hashable {
-        case agent, scope, context, actions, prompts
-
-        var isAboveComposer: Bool { self == .scope || self == .context || self == .prompts }
-    }
     private var prompts: [ChatPrompt] { ChatPrompt.load(promptData) }
-    @State private var openPanel: OpenPanel?
-    @State private var composerHeight: CGFloat = 130
+    @State private var showsAgentPicker = false
+    @State private var previewedContext: ChatContext?
     @State private var nearLatest = true
     @FocusState private var composerFocused: Bool
 
@@ -29,36 +25,16 @@ struct ChatPane: View {
             Divider()
             conversation
             composer
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
-        .background(Color.inkPaper)
-        .overlay {
-            GeometryReader { geometry in
-                if let openPanel {
-                    let alignment = panelAlignment(openPanel)
-                    ZStack(alignment: alignment) {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { self.openPanel = nil }
-                            .accessibilityHidden(true)
-                        panel(openPanel, availableWidth: geometry.size.width)
-                            .padding(.horizontal, 12)
-                            .padding(.top, openPanel.isAboveComposer ? 0 : 60)
-                            .padding(.bottom, openPanel.isAboveComposer ? composerHeight + 4 : 0)
-                            .id(openPanel)
-                            .transition(WorkspaceMotion.anchoredFade(
-                                at: UnitPoint(x: openPanel == .actions ? 1 : 0, y: openPanel.isAboveComposer ? 1 : 0),
-                                reduceMotion: reduceMotion
-                            ))
-                    }
-                    .onExitCommand { self.openPanel = nil }
-                }
-            }
-            .allowsHitTesting(openPanel != nil)
-            .animation(reduceMotion ? nil : WorkspaceMotion.popover, value: openPanel)
+        .background(Color.inkSidebar)
+        .sheet(isPresented: Binding(get: { previewedContext != nil }, set: { if !$0 { previewedContext = nil } })) {
+            if let previewedContext { contextPreview(previewedContext) }
         }
         .onChange(of: isVisible) {
             if !isVisible {
                 composerFocused = false
-                openPanel = nil
+                showsAgentPicker = false
+                previewedContext = nil
             }
         }
     }
@@ -66,7 +42,7 @@ struct ChatPane: View {
     private var header: some View {
         HStack(spacing: 6) {
             Button {
-                openPanel = .agent
+                showsAgentPicker.toggle()
             } label: {
                 HStack(spacing: 8) {
                     AgentBadge(kind: chat.agent?.kind, size: 22)
@@ -75,7 +51,7 @@ struct ChatPane: View {
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .semibold))
-                        .rotationEffect(.degrees(openPanel == .agent ? 180 : 0))
+                        .rotationEffect(.degrees(showsAgentPicker ? 180 : 0))
                         .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
@@ -84,19 +60,24 @@ struct ChatPane: View {
                 .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(RoundedRectangle(cornerRadius: 8))
             }
-            .buttonStyle(InkRowStyle(selected: openPanel == .agent, radius: 8, outlined: true))
+            .buttonStyle(InkRowStyle(selected: showsAgentPicker, radius: 8, outlined: true))
             .disabled(chat.running)
             .accessibilityLabel("使用 Agent")
             .accessibilityValue(chat.agent?.kind.title ?? "未检测到")
             .accessibilityIdentifier("agent-picker")
+            .popover(isPresented: $showsAgentPicker, arrowEdge: .top) { agentChoices }
 
             Spacer(minLength: 0)
-            Button {
-                openPanel = .actions
+            Menu {
+                Button("新对话", systemImage: "plus.bubble") { chat.reset() }
+                Button("重新检测 Agent", systemImage: "arrow.clockwise") { chat.refresh() }
+                    .disabled(chat.running)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 25, height: 27)
             }
-            .buttonStyle(InkRowStyle(selected: openPanel == .actions, radius: 7))
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .accessibilityLabel("更多对话操作")
             Button(action: onClose) {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
@@ -118,7 +99,7 @@ struct ChatPane: View {
                 WorkspaceChoiceRow(selected: chat.agent?.kind == kind, action: {
                     guard installed != nil else { return }
                     chat.selectedAgent = kind
-                    openPanel = nil
+                    showsAgentPicker = false
                 }) {
                     AgentBadge(kind: kind, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
@@ -137,12 +118,18 @@ struct ChatPane: View {
 
     private var contextControls: some View {
         HStack(spacing: 7) {
-            Button {
-                openPanel = .scope
+            Menu {
+                ForEach(NoteScope.allCases) { item in
+                    Button { scope = item } label: {
+                        Label(item.rawValue, systemImage: item == scope ? "checkmark" : item.icon)
+                    }
+                    .accessibilityIdentifier("scope-option-\(item.rawValue)")
+                }
             } label: {
-                WorkspacePickerLabel(title: scope.rawValue, icon: scope.icon, expanded: openPanel == .scope)
+                WorkspacePickerLabel(title: scope.rawValue, icon: scope.icon)
             }
-            .buttonStyle(.plain)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .disabled(chat.running)
             .accessibilityLabel("发送范围")
             .accessibilityValue(scope.rawValue)
@@ -151,7 +138,7 @@ struct ChatPane: View {
 
             if let context {
                 Button {
-                    openPanel = .context
+                    previewedContext = context
                 } label: {
                     Label(context.label, systemImage: "eye")
                         .font(.system(size: 11))
@@ -170,72 +157,26 @@ struct ChatPane: View {
         .padding(.horizontal, 1)
     }
 
-    private func panelAlignment(_ panel: OpenPanel) -> Alignment {
-        switch panel {
-        case .agent: return .topLeading
-        case .actions: return .topTrailing
-        case .scope, .context, .prompts: return .bottomLeading
+    private func contextPreview(_ context: ChatContext) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("将发送的笔记内容").font(.title2.weight(.semibold))
+            Text(context.label).font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                Text(context.content)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .accessibilityIdentifier("context-preview-payload")
+            }
+            .frame(height: 236)
+            .background(Color.inkPaper, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+            Button("关闭") { previewedContext = nil }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-    }
-
-    @ViewBuilder
-    private func panel(_ panel: OpenPanel, availableWidth: CGFloat) -> some View {
-        switch panel {
-        case .agent:
-            agentChoices
-        case .actions:
-            WorkspaceChoicePanel(title: "对话操作", width: 194) {
-                WorkspaceChoiceRow(selected: false, action: {
-                    openPanel = nil
-                    chat.reset()
-                }) { Label("新对话", systemImage: "plus.bubble").font(.system(size: 12)) }
-                WorkspaceChoiceRow(selected: false, action: {
-                    openPanel = nil
-                    chat.refresh()
-                }) { Label("重新检测 Agent", systemImage: "arrow.clockwise").font(.system(size: 12)) }
-                    .disabled(chat.running)
-            }
-        case .scope:
-            WorkspaceChoicePanel(title: "这次发送的范围", width: 200) {
-                ForEach(NoteScope.allCases) { item in
-                    WorkspaceChoiceRow(selected: item == scope, action: {
-                        scope = item
-                        openPanel = nil
-                    }) { Label(item.rawValue, systemImage: item.icon).font(.system(size: 12)) }
-                    .accessibilityIdentifier("scope-option-\(item.rawValue)")
-                }
-            }
-        case .prompts:
-            WorkspaceChoicePanel(title: "快捷提示词", width: min(270, availableWidth - 24)) {
-                if prompts.isEmpty {
-                    Text("可在设置中添加提示词。")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(8)
-                } else if prompts.count > 6 {
-                    ScrollView { promptChoices }.frame(height: 204)
-                } else {
-                    promptChoices
-                }
-                Divider()
-                SettingsLink {
-                    Label("打开设置", systemImage: "gearshape").font(.caption)
-                }
-                .buttonStyle(WorkspaceActionStyle(emphasis: .quiet))
-            }
-        case .context:
-            if let context {
-                WorkspaceChoicePanel(title: "将发送的笔记内容", width: max(1, min(390, availableWidth - 24))) {
-                    Text(context.label).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
-                    ScrollView {
-                        Text(context.content)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(9)
-                    }
-                    .frame(height: 238)
-                }
-            }
-        }
+        .padding(24)
+        .frame(width: 460)
     }
 
     private var scopeHint: String {
@@ -312,10 +253,11 @@ struct ChatPane: View {
         VStack(alignment: .leading, spacing: 8) {
             if chat.agent == nil {
                 Text("连接 Agent").font(.system(size: 15, weight: .semibold))
-                Text("安装并登录本机 Agent，再从对话菜单重新检测。")
+                Text("安装并登录本机 Agent，即可围绕笔记提问。")
                     .font(.callout).foregroundStyle(.secondary)
+                Button("重新检测", systemImage: "arrow.clockwise") { chat.refresh() }
+                    .accessibilityIdentifier("retry-agent-discovery")
             } else if !prompts.isEmpty {
-                Text("从这里开始").font(.system(size: 15, weight: .semibold))
                 ForEach(prompts.prefix(3)) { prompt in
                     suggestion(prompt)
                 }
@@ -325,22 +267,8 @@ struct ChatPane: View {
         .padding(.top, 12)
     }
 
-    private var promptChoices: some View {
-        VStack(spacing: 3) {
-            ForEach(prompts) { prompt in
-                WorkspaceChoiceRow(selected: false, action: { insertPrompt(prompt) }) {
-                    Label(prompt.title, systemImage: prompt.icon)
-                        .font(.system(size: 12))
-                        .lineLimit(1)
-                }
-                .accessibilityIdentifier("chat-prompt-\(prompt.id)")
-            }
-        }
-    }
-
     private func insertPrompt(_ prompt: ChatPrompt) {
         guard !chat.running else { return }
-        openPanel = nil
         chat.input = prompt.inserted(into: chat.input)
         composerFocused = true
     }
@@ -413,10 +341,28 @@ struct ChatPane: View {
                 .accessibilityIdentifier("chat-input")
                 .disabled(chat.running)
             HStack(spacing: 6) {
-                Button("提示词", systemImage: "text.bubble") { openPanel = .prompts }
-                    .buttonStyle(WorkspaceActionStyle(emphasis: openPanel == .prompts ? .selected : .quiet))
-                    .disabled(chat.running)
-                    .accessibilityIdentifier("chat-prompts-picker")
+                Menu {
+                    ForEach(prompts) { prompt in
+                        Button(prompt.title, systemImage: prompt.icon) { insertPrompt(prompt) }
+                            .accessibilityIdentifier("chat-prompt-\(prompt.id)")
+                    }
+                } label: {
+                    Label("提示词", systemImage: "text.bubble")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(chat.running || prompts.isEmpty)
+                .accessibilityIdentifier("chat-prompts-picker")
+                Button(action: openPromptSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12))
+                        .frame(width: 26, height: 28)
+                }
+                .buttonStyle(WorkspaceAccessoryStyle())
+                .accessibilityLabel("管理提示词")
+                .accessibilityIdentifier("open-prompt-settings")
+                .help("管理提示词")
                 Spacer()
                 if chat.running {
                     Button("停止", systemImage: "stop.fill") { chat.stop() }
@@ -436,10 +382,10 @@ struct ChatPane: View {
             }
         }
         .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.inkPaper, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.inkAccent.opacity(composerFocused ? 0.48 : 0.12))
+                .strokeBorder(composerFocused ? Color.inkTint.opacity(0.56) : Color.primary.opacity(0.10))
         }
         .animation(reduceMotion ? nil : WorkspaceMotion.hover, value: composerFocused)
         .padding(12)

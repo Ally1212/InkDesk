@@ -1,20 +1,21 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 @main
 struct InkDeskApp: App {
-    @AppStorage("editorZoom") private var editorZoom = 1.0
     @State private var libraryActions = LibraryActions()
     @NSApplicationDelegateAdaptor(InkDeskAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         Window("文档", id: "library") {
             LibraryWindow(inspirationIsland: appDelegate.inspirationIsland, libraryActions: libraryActions)
-                .frame(minWidth: 1000, minHeight: 620)
+                .frame(minWidth: 860, minHeight: 550)
         }
         .defaultSize(width: 1240, height: 770)
         .windowToolbarStyle(.unified)
         .commands {
+            SidebarCommands()
             CommandGroup(after: .newItem) {
                 Button("导入 Markdown…") { libraryActions.pending = .importMarkdown }
                     .keyboardShortcut("o", modifiers: .command)
@@ -24,16 +25,13 @@ struct InkDeskApp: App {
                 Button("记灵感") { appDelegate.inspirationIsland.open() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(appDelegate.inspirationIsland.library?.isReadOnly != false)
-                Divider()
-                Button("放大文档") { editorZoom = EditorZoom.stepped(editorZoom, by: 0.1) }
-                    .keyboardShortcut("+", modifiers: .command)
-                    .disabled(EditorZoom.clamped(editorZoom) >= EditorZoom.range.upperBound)
-                Button("缩小文档") { editorZoom = EditorZoom.stepped(editorZoom, by: -0.1) }
-                    .keyboardShortcut("-", modifiers: .command)
-                    .disabled(EditorZoom.clamped(editorZoom) <= EditorZoom.range.lowerBound)
-                Button("恢复实际大小（100%）") { editorZoom = 1 }
-                    .keyboardShortcut("0", modifiers: .command)
             }
+            CommandGroup(after: .textEditing) {
+                Button("搜索文档…") { libraryActions.pending = .searchDocuments }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(appDelegate.inspirationIsland.library == nil)
+            }
+            WorkspaceZoomCommands()
         }
         Settings {
             InkDeskSettings(island: appDelegate.inspirationIsland, libraryActions: libraryActions)
@@ -56,21 +54,22 @@ private struct LibraryWindow: View {
                 Workspace(library: library, incomingFiles: $incomingFiles, inspirationIsland: inspirationIsland,
                           libraryActions: libraryActions)
             } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Color.inkAccent)
-                    Text("选择笔记库文件夹").font(.title2.weight(.semibold))
-                    Text("每篇笔记会作为 Markdown 文件保存在所选文件夹内。")
-                        .foregroundStyle(.secondary)
-                    if let setupError {
-                        Text(setupError).foregroundStyle(.red).multilineTextAlignment(.center)
-                    }
+                ContentUnavailableView {
+                    Label("选择笔记库文件夹", systemImage: "folder")
+                } description: {
+                    Text("文页会把笔记保存在所选文件夹里的 Markdown 子目录。")
+                } actions: {
                     Button("选择文件夹…") { choosingFolder = true }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("choose-library-folder")
+                    if let setupError {
+                        Label(setupError, systemImage: "exclamationmark.circle")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                    }
                 }
-                .padding(32)
+                .tint(.inkTint)
             }
         }
         .onAppear(perform: openSavedLibrary)
@@ -129,6 +128,12 @@ private struct LibraryWindow: View {
 
 extension Color {
     static let inkAccent = Color(red: 0.25, green: 0.48, blue: 0.40)
+    static let inkTint = Color(nsColor: NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0.53, green: 0.77, blue: 0.66, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.25, green: 0.48, blue: 0.40, alpha: 1)
+    })
     static let inkSidebar = Color(nsColor: .controlBackgroundColor)
     static let inkPaper = Color(nsColor: .textBackgroundColor)
 }

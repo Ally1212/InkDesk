@@ -34,8 +34,7 @@ struct InspirationTimeline {
         guard let heading = headings(in: body).last else { return nil }
         for line in body[heading.start...].split(whereSeparator: \.isNewline).dropFirst() {
             guard line.hasPrefix(">") else { continue }
-            let text = line.dropFirst().trimmingCharacters(in: .whitespaces)
-            if !text.isEmpty { return text }
+            if let text = Note.previewLine(line.dropFirst()) { return text }
         }
         return nil
     }

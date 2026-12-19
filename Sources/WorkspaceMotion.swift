@@ -4,17 +4,10 @@ enum WorkspaceMotion {
     static let hover = Animation.easeOut(duration: 0.13)
     static let press = Animation.easeOut(duration: 0.10)
     static let selection = Animation.easeInOut(duration: 0.18)
-    static let panel = Animation.timingCurve(0.22, 0.72, 0.24, 1, duration: 0.23)
-    static let popover = Animation.easeOut(duration: 0.16)
     static let scroll = Animation.easeOut(duration: 0.20)
     static let islandOpen = Animation.timingCurve(0.20, 0.72, 0.22, 1, duration: 0.28)
     static let islandClose = Animation.timingCurve(0.28, 0.52, 0.38, 1, duration: 0.23)
 
-    static func anchoredFade(at anchor: UnitPoint, reduceMotion: Bool) -> AnyTransition {
-        guard !reduceMotion else { return .identity }
-        return .asymmetric(insertion: .scale(scale: 0.98, anchor: anchor).combined(with: .opacity),
-                           removal: .opacity)
-    }
 }
 
 struct WorkspaceHoverSurface: ViewModifier {

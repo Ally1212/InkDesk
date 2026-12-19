@@ -67,8 +67,12 @@ body {
 }
 
 .milkdown .ProseMirror {
-  min-height: calc(100vh - 76px);
-  padding: 8px 26px 72px;
+  --ink-page-gutter: min(34px, 5vw);
+  box-sizing: border-box;
+  min-height: 100vh;
+  max-width: calc(700px + 2 * var(--ink-page-gutter));
+  margin-inline: auto;
+  padding: 8px var(--ink-page-gutter) 80px;
   color: var(--crepe-color-on-background);
   caret-color: var(--crepe-color-primary);
   font-family: var(--crepe-font-default);

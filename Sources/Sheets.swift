@@ -19,12 +19,20 @@ struct GroupSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(group == nil ? "新建分组" : "编辑分组").font(.title2.weight(.semibold))
-            TextField("分组名称", text: $name)
-            Picker("新建文档默认模板", selection: $templateID) {
-                ForEach(templates) { item in Text(item.name).tag(item.id) }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("分组名称").font(.callout).foregroundStyle(.secondary)
+                TextField("分组名称", text: $name)
+                    .textFieldStyle(.roundedBorder)
             }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("group-default-template")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("新建文档默认模板").font(.callout).foregroundStyle(.secondary)
+                Picker("新建文档默认模板", selection: $templateID) {
+                    ForEach(templates) { item in Text(item.name).tag(item.id) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("group-default-template")
+            }
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -38,6 +46,7 @@ struct GroupSheet: View {
         }
         .padding(24)
         .frame(width: 390)
+        .tint(.inkTint)
     }
 }
 
@@ -76,21 +85,23 @@ struct TemplateSheet: View {
                                 Text(item.name)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(8)
-                                    .background(id == item.id ? Color.inkAccent.opacity(0.15) : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(InkRowStyle(selected: id == item.id, radius: 7))
+                            .accessibilityAddTraits(id == item.id ? .isSelected : [])
                         }
                     }
+                    .padding(6)
                 }
                 .frame(width: 140)
-                Divider()
+                .background(Color.inkSidebar, in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("模板名称", text: $name)
+                        .textFieldStyle(.roundedBorder)
                         .disabled(builtIn)
                         .accessibilityIdentifier("template-name")
                     TextField("文档标题", text: $title)
+                        .textFieldStyle(.roundedBorder)
                         .disabled(builtIn)
                         .accessibilityIdentifier("template-title")
                     Text("可用 {{date}} 插入创建当天的日期。")
@@ -101,7 +112,10 @@ struct TemplateSheet: View {
                         .disabled(builtIn)
                         .accessibilityLabel("模板正文")
                         .accessibilityIdentifier("template-body")
-                        .border(.quaternary)
+                        .scrollContentBackground(.hidden)
+                        .padding(7)
+                        .background(Color.inkPaper, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
                 }
             }
             HStack {
@@ -118,5 +132,6 @@ struct TemplateSheet: View {
         }
         .padding(24)
         .frame(width: 610, height: 410)
+        .tint(.inkTint)
     }
 }

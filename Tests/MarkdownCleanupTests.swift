@@ -3,6 +3,17 @@ import XCTest
 @testable import InkDesk
 
 final class MarkdownCleanupTests: XCTestCase {
+    func testSidebarPreviewSkipsEditorBreaksWithoutChangingMarkdown() {
+        let markdown = "<br />\n\n \t\r\n<BR/>\r\n## 进度<br>已完成"
+        let note = Note(title: "12月18日汇报", body: markdown)
+        XCTAssertEqual(note.sidebarPreview, "进度 已完成")
+        XCTAssertEqual(note.body, markdown)
+        XCTAssertEqual(Note(title: "", body: "<br><br />\n  ").sidebarPreview, "空白文档")
+        XCTAssertEqual(Note(title: "", body: "\n#\n<br /> 正文").sidebarPreview, "正文")
+        XCTAssertEqual(Note(title: "", body: "C#").sidebarPreview, "C#")
+        XCTAssertEqual(Note(title: "", body: "示例 `<br />`").sidebarPreview, "示例 `<br />`")
+    }
+
     @MainActor
     func testPreviewApplyAndReopenMixedLibrary() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inkdesk-cleanup-\(UUID())")

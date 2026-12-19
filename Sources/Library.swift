@@ -37,6 +37,35 @@ struct Note: Codable, Identifiable, Sendable {
 
     var isInspiration: Bool { inspirationDay != nil || inspirationVolume != nil }
 
+    var sidebarPreview: String {
+        if isInspiration, let latest = InspirationTimeline.latestPreview(in: body) { return latest }
+        var remaining = body[...]
+        while !remaining.isEmpty {
+            let line = remaining.prefix { !$0.isNewline }
+            if let preview = Self.previewLine(line) { return preview }
+            remaining = remaining[line.endIndex...].drop(while: \.isNewline)
+        }
+        return "空白文档"
+    }
+
+    static func previewLine(_ line: Substring) -> String? {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        if text.contains("<") {
+            // Preserve Markdown code spans and escaped tags in examples.
+            text = text.replacing(#/`+[^`]+`+|\\<|(?i:<br\s*/?\s*>)/#) { match in
+                match.0.first == "<" ? " " : String(match.0)
+            }
+            text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        if text.hasPrefix("#") {
+            let content = text.drop(while: { $0 == "#" })
+            if content.isEmpty || content.first?.isWhitespace == true {
+                text = content.trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return text.isEmpty ? nil : text
+    }
+
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名文档" : title
     }
